@@ -1,5 +1,7 @@
 # Tiny Transit & Tea
 
+[![Jogar Agora](https://img.shields.io/badge/▶_Jogar_Agora-GitHub_Pages-c95d46?style=for-the-badge)](https://duloco.github.io/tiny-transit-and-tea/)
+
 Um **cozy game sandbox isométrico** feito com **Three.js + TypeScript + Vite**, onde você constrói uma maquete ferroviária aconchegante com montanhas, túneis, pontes, viadutos, vilarejos e uma Maria Fumaça circulando pelos trilhos.
 
 ## Funcionalidades
