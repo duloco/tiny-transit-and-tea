@@ -1,0 +1,503 @@
+import * as THREE from 'three';
+import { TRACK_DIRS, TrackNetwork, type DirKey, type TrackNode } from './TrackNetwork';
+import {
+  createCoalTender,
+  createMariaFumacaLocomotive,
+  createTeaCarriage,
+} from './MariaFumacaModel';
+
+interface SteamPuff {
+  mesh: THREE.Mesh;
+  mat: THREE.MeshStandardMaterial;
+  age: number;
+  maxAge: number;
+  vel: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  active: boolean;
+}
+
+interface TrailSample {
+  pos: THREE.Vector3;
+  forward: THREE.Vector3;
+  cumDist: number;
+}
+
+export class TrainSystem {
+  public readonly group = new THREE.Group();
+  private readonly cars: THREE.Group[] = [];
+  private readonly carOffsets = [0, 0.66, 1.24];
+  private readonly steamPuffs: SteamPuff[] = [];
+  private chimneyAnchor: THREE.Object3D;
+
+  private readonly startPos = new THREE.Vector3();
+  private hasStartPos = false;
+  private initialized = false;
+
+  private curGx = 0;
+  private curGz = 0;
+  private curLevel = 1;
+  private entryDir: DirKey | null = null;
+  private exitDir: DirKey | null = null;
+  private tileDist = 0;
+
+  private readonly trail: TrailSample[] = [];
+  private totalDist = 0;
+
+  private paused = false;
+  private speed = 1.75;
+  private puffTimer = 0;
+  private stationStopTimer = 0;
+  private lastStoppedTileKey = '';
+
+  constructor(parent: THREE.Group) {
+    parent.add(this.group);
+
+    const { group: loco, chimneyAnchor } = createMariaFumacaLocomotive();
+    this.chimneyAnchor = chimneyAnchor;
+    const tender = createCoalTender();
+    const carriage = createTeaCarriage(0x8e3b3a, 0xf3ead8);
+
+    this.cars.push(loco, tender, carriage);
+    for (const car of this.cars) {
+      car.visible = false;
+      this.group.add(car);
+    }
+
+    const icoGeo = new THREE.IcosahedronGeometry(0.058, 0);
+    const dodecaGeo = new THREE.DodecahedronGeometry(0.055, 0);
+    const steamMatA = new THREE.MeshStandardMaterial({
+      color: 0xfaf3e4,
+      roughness: 0.92,
+      flatShading: true,
+    });
+    const steamMatB = new THREE.MeshStandardMaterial({
+      color: 0xf2e9d8,
+      roughness: 0.92,
+      flatShading: true,
+    });
+    for (let i = 0; i < 56; i++) {
+      const mat = i % 2 === 0 ? steamMatA : steamMatB;
+      const mesh = new THREE.Mesh(i % 2 === 0 ? icoGeo : dodecaGeo, mat);
+      mesh.castShadow = false;
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.steamPuffs.push({
+        mesh,
+        mat,
+        age: 0,
+        maxAge: 1.1,
+        vel: new THREE.Vector3(),
+        rotVel: new THREE.Vector3(),
+        active: false,
+      });
+    }
+  }
+
+  public setInitialPosition(x: number, y: number, z: number): void {
+    this.startPos.set(x, y, z);
+    this.hasStartPos = true;
+    this.initialized = false;
+  }
+
+  public setPaused(paused: boolean): void {
+    this.paused = paused;
+  }
+
+  public relocateNodeLevel(gx: number, gz: number, oldLevel: number, newLevel: number): void {
+    if (this.curGx === gx && this.curGz === gz && this.curLevel === oldLevel) {
+      this.curLevel = newLevel;
+    }
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public getApproachEntryDir(
+    tracks: TrackNetwork,
+    targetGx: number,
+    targetGz: number,
+    targetLevel: number,
+  ): DirKey | null {
+    if (!this.initialized) return null;
+    if (this.curGx === targetGx && this.curGz === targetGz && this.curLevel === targetLevel) {
+      return this.entryDir;
+    }
+
+    let gx = this.curGx;
+    let gz = this.curGz;
+    let lvl = this.curLevel;
+    let entry = this.entryDir;
+    let exit = this.exitDir;
+    const visited = new Set<string>();
+
+    for (let step = 0; step < 48; step++) {
+      const node = tracks.getNodeAt(gx, gz, lvl);
+      if (!node) return null;
+      const visitKey = `${gx},${gz},${lvl},${entry ?? ''}`;
+      if (visited.has(visitKey)) return null;
+      visited.add(visitKey);
+
+      const exitDirKey = exit ?? tracks.chooseExitDir(node, entry)?.key ?? null;
+      if (!exitDirKey) return null;
+      const exitMeta = TRACK_DIRS.find((d) => d.key === exitDirKey);
+      if (!exitMeta) return null;
+
+      const nextNode = tracks.getConnectedNeighbor(node, exitMeta);
+      if (!nextNode) return null;
+
+      const nextEntry = exitMeta.opposite;
+      if (nextNode.gx === targetGx && nextNode.gz === targetGz && nextNode.level === targetLevel) {
+        return nextEntry;
+      }
+
+      gx = nextNode.gx;
+      gz = nextNode.gz;
+      lvl = nextNode.level;
+      entry = nextEntry;
+      exit = tracks.chooseExitDir(nextNode, nextEntry)?.key ?? null;
+    }
+    return null;
+  }
+
+  public update(
+    dt: number,
+    tracks: TrackNetwork,
+    hasAdjacentStation?: (gx: number, gz: number, level: number) => boolean,
+    onStationStop?: () => void,
+  ): void {
+    if (!this.hasStartPos) return;
+
+    if (!this.initialized) {
+      if (!this.tryInitialize(tracks)) {
+        this.updateSteam(dt, false);
+        return;
+      }
+    }
+
+    let curNode = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
+    if (!curNode) {
+      if (!this.stepBackToPreviousTrack(tracks)) {
+        this.updateSteam(dt, false);
+        return;
+      }
+      curNode = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
+      if (!curNode) {
+        this.updateSteam(dt, false);
+        return;
+      }
+    }
+
+    // Re-check exit validity if tracks were edited
+    if (this.exitDir) {
+      const exitMeta = TRACK_DIRS.find((d) => d.key === this.exitDir)!;
+      if (!tracks.getConnectedNeighbor(curNode, exitMeta)) {
+        this.exitDir = tracks.chooseExitDir(curNode, this.entryDir)?.key ?? null;
+      }
+    } else {
+      const newExit = tracks.chooseExitDir(curNode, this.entryDir);
+      if (newExit) {
+        this.exitDir = newExit.key;
+      }
+    }
+
+    let movedThisFrame = false;
+
+    if (!this.paused && this.stationStopTimer > 0) {
+      this.stationStopTimer = Math.max(0, this.stationStopTimer - dt);
+    }
+
+    if (!this.paused && this.stationStopTimer <= 0) {
+      let remaining = this.speed * dt;
+      while (remaining > 0.0001) {
+        const node = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
+        if (!node) break;
+
+        const { curve, length } = this.buildTileCurve(tracks, node, this.entryDir, this.exitDir);
+
+        // Stop briefly at adjacent stations when passing tile center
+        const curKey = `${this.curGx},${this.curGz},${this.curLevel}`;
+        if (hasAdjacentStation && hasAdjacentStation(this.curGx, this.curGz, this.curLevel)) {
+          const stopPoint = length * 0.5;
+          if (
+            this.lastStoppedTileKey !== curKey &&
+            this.tileDist <= stopPoint &&
+            this.tileDist + remaining >= stopPoint
+          ) {
+            const advance = stopPoint - this.tileDist;
+            this.tileDist = stopPoint;
+            this.totalDist += advance;
+            this.recordTrailSample(curve, length);
+            this.stationStopTimer = 2.0;
+            this.lastStoppedTileKey = curKey;
+            movedThisFrame = false;
+            onStationStop?.();
+            break;
+          }
+        } else if (this.lastStoppedTileKey !== '' && this.lastStoppedTileKey !== curKey) {
+          this.lastStoppedTileKey = '';
+        }
+
+        if (!this.exitDir) {
+          const stopDist = Math.min(length, 0.46);
+          if (this.tileDist < stopDist - 0.001) {
+            const advance = Math.min(remaining, stopDist - this.tileDist);
+            this.tileDist += advance;
+            this.totalDist += advance;
+            movedThisFrame = true;
+            this.recordTrailSample(curve, length);
+          }
+          break;
+        }
+
+        const distLeftOnTile = length - this.tileDist;
+        if (remaining < distLeftOnTile) {
+          this.tileDist += remaining;
+          this.totalDist += remaining;
+          movedThisFrame = true;
+          this.recordTrailSample(curve, length);
+          remaining = 0;
+        } else {
+          this.tileDist += distLeftOnTile;
+          this.totalDist += distLeftOnTile;
+          remaining -= distLeftOnTile;
+          movedThisFrame = true;
+          this.recordTrailSample(curve, length);
+
+          const exitMeta = TRACK_DIRS.find((d) => d.key === this.exitDir)!;
+          const nextNode = tracks.getConnectedNeighbor(node, exitMeta);
+          if (!nextNode) {
+            this.exitDir = null;
+            break;
+          }
+          this.curGx = nextNode.gx;
+          this.curGz = nextNode.gz;
+          this.curLevel = nextNode.level;
+          this.entryDir = exitMeta.opposite;
+          this.exitDir = tracks.chooseExitDir(nextNode, this.entryDir)?.key ?? null;
+          this.tileDist = 0;
+        }
+      }
+    }
+
+    const activeNode = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
+    if (activeNode) {
+      const { curve, length } = this.buildTileCurve(
+        tracks,
+        activeNode,
+        this.entryDir,
+        this.exitDir,
+      );
+      const u = THREE.MathUtils.clamp(this.tileDist / Math.max(0.001, length), 0, 1);
+      const locoPos = curve.getPointAt(u);
+      const locoTan = curve.getTangentAt(u).normalize();
+
+      this.placeCar(this.cars[0], locoPos, locoTan);
+
+      for (let i = 1; i < this.cars.length; i++) {
+        const sample = this.sampleTrail(this.totalDist - this.carOffsets[i]);
+        this.placeCar(this.cars[i], sample.pos, sample.forward);
+      }
+    }
+
+    const inTunnel = activeNode?.isTunnel ?? false;
+    this.updateSteam(dt, movedThisFrame && !inTunnel, !this.paused && !inTunnel && this.stationStopTimer > 0);
+  }
+
+  private stepBackToPreviousTrack(tracks: TrackNetwork): boolean {
+    for (let i = this.trail.length - 1; i >= 0; i--) {
+      const sample = this.trail[i];
+      const node = tracks.getNodeNearWorldPos(sample.pos, 0.45);
+      if (!node) continue;
+
+      // Determine which edge the train entered this previous tile from
+      let bestEntry: DirKey = 'W';
+      let bestDot = -Infinity;
+      for (const d of TRACK_DIRS) {
+        const dot = d.dx * -sample.forward.x + d.dz * -sample.forward.z;
+        if (dot > bestDot) {
+          bestDot = dot;
+          bestEntry = d.key;
+        }
+      }
+
+      this.curGx = node.gx;
+      this.curGz = node.gz;
+      this.curLevel = node.level;
+      this.entryDir = bestEntry;
+      this.exitDir = tracks.chooseExitDir(node, this.entryDir)?.key ?? null;
+      this.tileDist = this.exitDir ? 0.25 : 0.46;
+
+      this.trail.length = i + 1;
+      this.totalDist = sample.cumDist;
+      return true;
+    }
+    return false;
+  }
+
+  private tryInitialize(tracks: TrackNetwork): boolean {
+    const node = tracks.getNodeNearWorldPos(this.startPos, 1.2);
+    if (!node) return false;
+
+    const firstExit = tracks.chooseExitDir(node, null);
+    if (!firstExit) return false;
+
+    this.curGx = node.gx;
+    this.curGz = node.gz;
+    this.curLevel = node.level;
+    this.entryDir = firstExit.opposite;
+    this.exitDir = firstExit.key;
+
+    const { curve, length } = this.buildTileCurve(tracks, node, this.entryDir, this.exitDir);
+    this.tileDist = length * 0.5;
+    this.totalDist = 2.0;
+
+    const u = THREE.MathUtils.clamp(this.tileDist / length, 0, 1);
+    const pos = curve.getPointAt(u);
+    const tan = curve.getTangentAt(u).normalize();
+
+    this.trail.length = 0;
+    // Seed initial breadcrumb trail behind the locomotive so wagons start properly spaced
+    for (let d = 1.6; d >= 0; d -= 0.05) {
+      this.trail.push({
+        pos: pos.clone().addScaledVector(tan, -d),
+        forward: tan.clone(),
+        cumDist: this.totalDist - d,
+      });
+    }
+
+    for (const car of this.cars) car.visible = true;
+    this.initialized = true;
+    return true;
+  }
+
+  private buildTileCurve(
+    tracks: TrackNetwork,
+    node: TrackNode,
+    entryDir: DirKey | null,
+    exitDir: DirKey | null,
+  ): { curve: THREE.Curve<THREE.Vector3>; length: number } {
+    const center = node.worldPos.clone();
+    const pIn = entryDir
+      ? tracks.getTileEdgePoint(node, entryDir)
+      : center.clone().add(new THREE.Vector3(-0.5, 0, 0));
+
+    if (!exitDir) {
+      // Dead-end half-track stopping at center
+      const line = new THREE.LineCurve3(pIn, center);
+      return { curve: line, length: line.getLength() };
+    }
+
+    const pOut = tracks.getTileEdgePoint(node, exitDir);
+    const bezier = new THREE.QuadraticBezierCurve3(pIn, center, pOut);
+    return { curve: bezier, length: bezier.getLength() };
+  }
+
+  private recordTrailSample(curve: THREE.Curve<THREE.Vector3>, length: number): void {
+    const last = this.trail[this.trail.length - 1];
+    if (last && this.totalDist - last.cumDist < 0.03) return;
+
+    const u = THREE.MathUtils.clamp(this.tileDist / Math.max(0.001, length), 0, 1);
+    const pos = curve.getPointAt(u);
+    const forward = curve.getTangentAt(u).normalize();
+    this.trail.push({ pos, forward, cumDist: this.totalDist });
+
+    while (this.trail.length > 100) {
+      this.trail.shift();
+    }
+  }
+
+  private sampleTrail(targetDist: number): { pos: THREE.Vector3; forward: THREE.Vector3 } {
+    if (this.trail.length === 0) {
+      return { pos: this.startPos.clone(), forward: new THREE.Vector3(1, 0, 0) };
+    }
+    if (targetDist <= this.trail[0].cumDist) {
+      return this.trail[0];
+    }
+    const last = this.trail[this.trail.length - 1];
+    if (targetDist >= last.cumDist) {
+      return last;
+    }
+
+    for (let i = this.trail.length - 1; i > 0; i--) {
+      const b = this.trail[i];
+      const a = this.trail[i - 1];
+      if (targetDist >= a.cumDist && targetDist <= b.cumDist) {
+        const span = Math.max(0.0001, b.cumDist - a.cumDist);
+        const alpha = (targetDist - a.cumDist) / span;
+        return {
+          pos: a.pos.clone().lerp(b.pos, alpha),
+          forward: a.forward.clone().lerp(b.forward, alpha).normalize(),
+        };
+      }
+    }
+    return last;
+  }
+
+  private placeCar(car: THREE.Group, pos: THREE.Vector3, forward: THREE.Vector3): void {
+    car.position.copy(pos);
+    car.position.y += 0.05;
+    car.lookAt(car.position.clone().add(forward));
+  }
+
+  private updateSteam(dt: number, emitting: boolean, idleWisp = false): void {
+    const interval = emitting ? 0.042 : idleWisp ? 0.45 : 0;
+    if (interval > 0) {
+      this.puffTimer += dt;
+      if (this.puffTimer >= interval) {
+        this.puffTimer = 0;
+        this.spawnPuff(emitting ? 1 : 0.6);
+      }
+    }
+
+    for (const p of this.steamPuffs) {
+      if (!p.active) continue;
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.rotation.x += p.rotVel.x * dt;
+      p.mesh.rotation.y += p.rotVel.y * dt;
+      p.mesh.rotation.z += p.rotVel.z * dt;
+
+      // Solid connected plume near chimney that swells, then breaks into small shrinking wisps
+      const scale =
+        t < 0.52
+          ? 0.55 + (t / 0.52) * 1.65
+          : Math.max(0.02, 2.2 * Math.pow(1 - (t - 0.52) / 0.48, 1.35));
+      p.mesh.scale.setScalar(scale);
+    }
+  }
+
+  private spawnPuff(strength = 1): void {
+    const puff = this.steamPuffs.find((p) => !p.active);
+    if (!puff) return;
+
+    const worldPos = new THREE.Vector3();
+    this.chimneyAnchor.getWorldPosition(worldPos);
+    this.group.worldToLocal(worldPos);
+
+    puff.active = true;
+    puff.age = 0;
+    puff.maxAge = (1.35 + Math.random() * 0.3) * (0.75 + 0.25 * strength);
+    puff.mesh.position.copy(worldPos);
+    puff.mesh.position.y -= 0.015;
+    puff.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    puff.mesh.scale.setScalar(0.55 * strength);
+    puff.mesh.visible = true;
+    puff.vel.set(
+      (Math.random() - 0.5) * 0.04,
+      (0.22 + Math.random() * 0.06) * (0.75 + 0.25 * strength),
+      (Math.random() - 0.5) * 0.04,
+    );
+    puff.rotVel.set(
+      (Math.random() - 0.5) * 0.25,
+      (Math.random() - 0.5) * 0.25,
+      (Math.random() - 0.5) * 0.25,
+    );
+  }
+}

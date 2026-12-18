@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Tiny Transit &amp; Tea — Maquete Isométrica</title>
+  </head>
+  <body>
+    <div id="app"></div>
+
+    <div class="hud">
+      <header class="hud-top">
+        <div class="hud-left-col">
+          <div class="pill title-pill">
+            <span class="dot"></span>
+            <div>
+              <h1>Tiny Transit &amp; Tea</h1>
+              <p class="subtitle">Maquete Ferroviária Cozy</p>
+            </div>
+          </div>
+
+          <div class="pill vertical-pill icon-rail" role="group" aria-label="Postais e Maquete">
+            <span class="score-badge" id="cozy-score" title="Encanto do Vale">✦ 0</span>
+            <button class="icon-btn" id="postcards-btn" title="Cartões-Postais">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 8l9 5 9-5"/></svg>
+              <span class="mini-badge" id="postcards-count">0/6</span>
+            </button>
+            <div class="divider-h"></div>
+            <button class="icon-btn" id="undo-btn" title="Desfazer (Ctrl+Z)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+            </button>
+            <button class="icon-btn" id="redo-btn" title="Refazer (Ctrl+Y)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+            </button>
+            <div class="divider-h"></div>
+            <button class="icon-btn" id="export-btn" title="Exportar maquete (.json)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+            </button>
+            <button class="icon-btn" id="import-btn" title="Importar maquete (.json)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 20h14"/></svg>
+            </button>
+            <button class="icon-btn" id="reset-btn" title="Reiniciar mapa padrão">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+            <button class="icon-btn" id="photo-btn" title="Modo Foto (F)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
+            </button>
+            <input type="file" id="import-file" accept=".json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="hud-right-col">
+          <div class="mobile-quick-row">
+            <button class="icon-btn" id="cam-rot-left" title="Girar Câmera (Q)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            </button>
+            <button class="icon-btn" id="cam-rot-right" title="Girar Câmera (E)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            </button>
+            <button class="icon-btn mobile-only" id="env-drawer-btn" title="Clima, Som e Raio-X" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+          </div>
+
+          <div class="pill vertical-pill" id="env-panel" role="group" aria-label="Horário, Clima e Áudio">
+          <button class="chip active" data-time="morning">Manhã</button>
+          <button class="chip" data-time="autumn">Outono</button>
+          <button class="chip" data-time="twilight">Crepúsculo</button>
+          <div class="divider-h"></div>
+          <button class="chip" id="rain-toggle">Chuva</button>
+          <button class="chip" id="snow-toggle">Neve</button>
+          <button class="chip active" id="sound-toggle">Som: On</button>
+          <button class="chip active" id="train-toggle">Trem: On</button>
+          <div class="divider-h"></div>
+          <button class="chip" id="xray-toggle" title="Visualização Raio-X (X)">Raio-X</button>
+          <div class="level-row" role="group" aria-label="Nível Raio-X">
+            <button class="chip mini-chip active" data-level="1">0</button>
+            <button class="chip mini-chip" data-level="2">+1</button>
+            <button class="chip mini-chip" data-level="3">+2</button>
+          </div>
+          <div class="level-row" role="group" aria-label="Nível Raio-X Superior">
+            <button class="chip mini-chip" data-level="4">+3</button>
+            <button class="chip mini-chip" data-level="5">+4</button>
+            <button class="chip mini-chip" data-level="6">+5</button>
+          </div>
+          </div>
+        </div>
+      </header>
+
+      <footer class="hud-bottom">
+        <div class="dock-stack">
+          <button class="pill rotate-fab hidden" id="rotate-piece-btn" title="Girar peça (R / Scroll)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+            <span>Girar Peça</span>
+          </button>
+          <div class="pill subtools-pill hidden" id="subtools-bar" role="group" aria-label="Itens da categoria">
+            <button class="chip" data-tool="tree" data-group="objects">Árvore</button>
+            <button class="chip" data-tool="lantern" data-group="objects">Lanterna</button>
+
+            <button class="chip" data-tool="cottage" data-group="structures">Casa</button>
+            <button class="chip" data-tool="tea_house" data-group="structures">Casa de Chá</button>
+            <button class="chip" data-tool="bakery" data-group="structures">Padaria</button>
+            <button class="chip" data-tool="greenhouse" data-group="structures">Estufa</button>
+            <button class="chip" data-tool="observatory" data-group="structures">Observatório</button>
+
+            <button class="chip" data-tool="bridge_flat" data-group="bridges" title="Ponte plana sobre rio ou nível atual">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18"/><path d="M6 12v6"/><path d="M18 12v6"/><path d="M3 9h18"/></svg>
+              Ponte Plana
+            </button>
+            <button class="chip" data-tool="bridge_overpass" data-group="bridges" title="Viaduto elevado (+1 nível) passando por cima de trilho ou terreno">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8h20"/><path d="M5 8v10"/><path d="M19 8v10"/><path d="M7 18h10"/><path d="M9 15h6"/></svg>
+              Viaduto
+            </button>
+            <button class="chip" data-tool="bridge_ramp" data-group="bridges" title="Rampa de ponte inclinada (Scroll/R para girar)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17L21 9"/><path d="M7 15v4"/><path d="M17 11v8"/><path d="M3 19h18"/></svg>
+              Rampa Ponte
+            </button>
+
+            <button class="chip" data-tool="terrain_up" data-group="terrain">Elevar</button>
+            <button class="chip" data-tool="terrain_down" data-group="terrain">Rebaixar</button>
+            <button class="chip" data-tool="terrain_ramp" data-group="terrain">Rampa</button>
+          </div>
+
+          <div class="pill tools-pill" role="group" aria-label="Categorias de construção">
+            <button class="chip active" data-tool="inspect" title="Inspecionar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <span>Inspecionar</span>
+            </button>
+            <button class="chip" data-tool="track" title="Trilho">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v18"/><path d="M17 3v18"/><path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h14"/></svg>
+              <span>Trilho</span>
+            </button>
+            <button class="chip" data-tool="tunnel" title="Túnel">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11a8 8 0 0 1 16 0v9"/><path d="M9 20v-6a3 3 0 0 1 6 0v6"/></svg>
+              <span>Túnel</span>
+            </button>
+            <button class="chip" data-category="objects" title="Objetos">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l-6 9h4l-3 5h10l-3-5h4z"/><path d="M12 17v4"/></svg>
+              <span>Objetos</span>
+            </button>
+            <button class="chip" data-category="structures" title="Estruturas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5L12 4l9 6.5"/><path d="M5 9.5V20h14V9.5"/><path d="M10 20v-5h4v5"/></svg>
+              <span>Estruturas</span>
+            </button>
+            <button class="chip" data-category="bridges" title="Pontes">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18"/><path d="M6 12v6"/><path d="M18 12v6"/><path d="M3 9h18"/></svg>
+              <span>Pontes</span>
+            </button>
+            <button class="chip" data-category="terrain" title="Terreno">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 18l6-9 4 5 3-4 5 8z"/></svg>
+              <span>Terreno</span>
+            </button>
+            <button class="chip" data-tool="erase" title="Remover">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>
+              <span>Remover</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="pill hint-pill" id="status-hint">
+          WASD/Arrastar: Mover · Scroll: Zoom · Q/E: Girar 90°
+        </div>
+      </footer>
+    </div>
+
+    <div class="photo-bar hidden" id="photo-bar">
+      <div class="pill">
+        <button class="chip active" id="snap-btn">Tirar Foto (.png)</button>
+        <button class="chip" id="exit-photo-btn">Sair (F / Esc)</button>
+      </div>
+    </div>
+
+    <div class="toast hidden" id="cozy-toast"></div>
+
+    <div class="modal-backdrop hidden" id="postcard-modal" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2>Álbum de Cartões-Postais</h2>
+          <button class="chip" id="close-postcards">Fechar</button>
+        </div>
+        <div class="postcard-grid" id="postcard-list"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
