@@ -4,8 +4,9 @@ import { createCozyBakery } from './BakeryModel';
 import { createCozyTeaShop } from './TeaShopModel';
 import { createCozyGreenhouse } from './GreenhouseModel';
 import { createCozyObservatory } from './ObservatoryModel';
+import { createCozyTrainStation } from './TrainStationModel';
 
-export type StationKind = 'tea_house' | 'bakery' | 'observatory';
+export type StationKind = 'tea_house' | 'bakery' | 'observatory' | 'train_station';
 export type StructureKind = StationKind | 'cottage' | 'greenhouse';
 
 export interface StationVisual {
@@ -34,6 +35,11 @@ export function createStationMesh(kind: StructureKind): StationVisual {
   if (kind === 'greenhouse') {
     const { group, windowMat } = createCozyGreenhouse();
     return { group, windowMat, passengers: [] };
+  }
+
+  if (kind === 'train_station') {
+    const { group, windowMat, smokePuffs } = createCozyTrainStation();
+    return { group, windowMat, passengers: [], smokePuffs };
   }
 
   const { group, windowMat } = createCozyObservatory();

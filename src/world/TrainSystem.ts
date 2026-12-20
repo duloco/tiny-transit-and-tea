@@ -163,7 +163,13 @@ export class TrainSystem {
   public update(
     dt: number,
     tracks: TrackNetwork,
-    hasAdjacentStation?: (gx: number, gz: number, level: number) => boolean,
+    hasAdjacentStation?: (
+      gx: number,
+      gz: number,
+      level: number,
+      moveDx: number,
+      moveDz: number,
+    ) => boolean,
     onStationStop?: () => void,
   ): void {
     if (!this.hasStartPos) return;
@@ -217,7 +223,18 @@ export class TrainSystem {
 
         // Stop briefly at adjacent stations when passing tile center
         const curKey = `${this.curGx},${this.curGz},${this.curLevel}`;
-        if (hasAdjacentStation && hasAdjacentStation(this.curGx, this.curGz, this.curLevel)) {
+        const travelDir = this.exitDir
+          ? TRACK_DIRS.find((d) => d.key === this.exitDir)
+          : undefined;
+        const entryDirDef = this.entryDir
+          ? TRACK_DIRS.find((d) => d.key === this.entryDir)
+          : undefined;
+        const moveDx = travelDir ? travelDir.dx : entryDirDef ? -entryDirDef.dx : 0;
+        const moveDz = travelDir ? travelDir.dz : entryDirDef ? -entryDirDef.dz : 0;
+        if (
+          hasAdjacentStation &&
+          hasAdjacentStation(this.curGx, this.curGz, this.curLevel, moveDx, moveDz)
+        ) {
           const stopPoint = length * 0.5;
           if (
             this.lastStoppedTileKey !== curKey &&
@@ -300,8 +317,10 @@ export class TrainSystem {
       }
     }
 
-    const inTunnel = activeNode?.isTunnel ?? false;
-    this.updateSteam(dt, movedThisFrame && !inTunnel, !this.paused && !inTunnel && this.stationStopTimer > 0);
+    const underCover =
+      (activeNode?.isTunnel ?? false) ||
+      tracks.getNodeAt(this.curGx, this.curGz, this.curLevel + 1)?.isWater === true;
+    this.updateSteam(dt, movedThisFrame && !underCover, !this.paused && !underCover && this.stationStopTimer > 0);
   }
 
   private stepBackToPreviousTrack(tracks: TrackNetwork): boolean {

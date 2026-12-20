@@ -1,7 +1,7 @@
 # Tiny Transit & Tea — Estado do Projeto & Handoff
 
 > **Propósito deste arquivo:** Manter o contexto completo do projeto (conceito, arquitetura, o que já foi implementado e próximos passos) para que qualquer sessão em outro dispositivo possa continuar o desenvolvimento sem perda de contexto.
-> **Última atualização:** 2026-12-16 (Expansão: Túneis em colinas)
+> **Última atualização:** 2026-12-20 (Estação 2 tiles, Árvores, Postes, Túneis & Viadutos modulares)
 
 ---
 
@@ -38,11 +38,17 @@ Cozy-Game/
     └── world/
         ├── BakeryModel.ts       # Padaria Cozy (toldo listrado, vitrine, cestas de pão, pretzel) otimizada
         ├── CottageModel.ts      # Casa Cozy detalhada (enxaimel, varanda, chaminé, lenha) otimizada via mergeGeometries
-        ├── DioramaScene.ts      # Tabuleiro 16x16, terreno moldável (6 níveis), rampas, Undo/Redo, props
+        ├── DioramaScene.ts      # Tabuleiro 16x16, terreno moldável (6 níveis), rampas, previews, Undo/Redo, props
+        ├── GreenhouseModel.ts   # Estufa com mureta de tijolos, vidro translúcido e plantas internas
+        ├── LampAssets.ts        # 3 postes de rua otimizados (Clássico, Jardim, Duplo) + thumbnails 3D
         ├── MariaFumacaModel.ts  # Modelo 3D detalhado da Maria Fumaça, tender de carvão e vagão
-        ├── StationAssets.ts     # Estações temáticas (Estufa, Padaria, Observatório) + passageiros
-        ├── TrackNetwork.ts      # Grafo multicamada (gx,gz,level), curvas, T/+, Buffer Stops, Switch, túneis
-        └── TrainSystem.ts       # Maria Fumaça + tender + vagão (breadcrumbs, paradas em estações, vapor)
+        ├── ObservatoryModel.ts  # Observatório com torre, cúpula terracota e telescópio
+        ├── StationAssets.ts     # Factory das estruturas temáticas e estações + passageiros
+        ├── TeaShopModel.ts      # Casa de Chá com cúpula octogonal, toldo sálvia e fumaça
+        ├── TrackNetwork.ts      # Grafo multicamada (gx,gz,level), curvas, T/+, túneis em arco, pontes e viadutos
+        ├── TrainStationModel.ts # Estação de Trem de 2 tiles (telhado azul-ardósia, relógio, plataforma, fumaça)
+        ├── TrainSystem.ts       # Maria Fumaça + tender + vagão (breadcrumbs, paradas em estações, vapor)
+        └── TreeAssets.ts        # 5 árvores low-poly otimizadas (cache + mergeGeometries) + thumbnails 3D
 ```
 
 ---
@@ -70,7 +76,7 @@ Cozy-Game/
 
 ## 4. Como rodar em outro dispositivo
 
-Localização atual do projeto neste computador: `C:\Users\eduardo.bernardina\Documents\Cozy-Game` (disco local NTFS).
+Localização atual do projeto neste computador: `C:\Users\duloc\Documents\Cozy-Game` (disco local NTFS). *(Backup sincronizado em `h:\Meu Drive\AntigravityIDE\Cozy-Game` sem `node_modules/` nem `dist/`.)*
 
 ```bash
 npm install
@@ -160,6 +166,18 @@ npm run build
   - **Cordilheira contínua (`DioramaScene.ts`):** cumes `summit` usam malha 3×3 contínua com 4 alturas alternáveis ao clicar **Elevar** (`0.62`, `0.48`, `0.74`, `0.86`, salvas em `summitVariants`), faixa lateral sólida de neve (`0.996`) e cobertura inclinada de neve nas rampas `alpine`.
   - **Experiência Mobile & Touch (`IsoCamera.ts`, `index.html`, `style.css`, `main.ts`):** pinça de zoom e pan com 2 dedos, ajuste de frustum em modo retrato, ícones SVG em todas as ferramentas principais (modo só-ícones no dock principal mobile, mantendo texto no submenu), botões de rotação de câmera (`⟲`/`⟳`), botão flutuante **Girar Peça** e gaveta retrátil no canto superior direito para Clima/Som/Raio-X.
   - **Clima de Neve (`Atmosphere.ts`):** sistema leve de partículas (`THREE.Points`, 220 flocos suaves) com botão **Neve** ao lado de **Chuva**.
+- [x] **Publicação no GitHub & GitHub Pages:**
+  - Repositório publicado em `https://github.com/duloco/tiny-transit-and-tea` (branch `main`).
+  - Workflow automático em `.github/workflows/deploy.yml` para build e deploy no GitHub Pages (`https://duloco.github.io/tiny-transit-and-tea/`).
+  - `README.md` com botão **Jogar Agora** e `LICENSE` com **PolyForm Noncommercial 1.0.0** (permite baixar e modificar sem fins comerciais, proibindo venda por terceiros).
+- [x] **Expansão 2026-12-20 — Estação 2 Tiles, Árvores, Postes, Túneis & Viadutos:**
+  - **Estação de Trem de 2 tiles (`TrainStationModel.ts`, `DioramaScene.ts`, `TrainSystem.ts`, `CozyScore.ts`):** telhado azul-ardósia (`#4c6b7a`) diferenciado das casas terracota, água-furtada com relógio, chaminé com fumaça alinhada via `puff.userData.baseX/Y/Z`, toldo alinhado ao telhado principal, plataforma de madeira, porta dupla, guichê, banco, barril, floreira lateral, caixotes e carrinho de bagagem. Ocupação vinculada de 2 tiles (`isPartner`), remoção conjunta, +12 pontos no Encanto do Vale e **parada única do trem apenas no 2º tile** no sentido da viagem.
+  - **5 Árvores Low-Poly Otimizadas (`TreeAssets.ts`):** **Cerejeira**, **Pinheiro**, **Carvalho**, **Salgueiro** (sem barril) e **Cipreste** (base mais cheia) com `mergeGeometries`, cache por variante (`userData.sharedGeo = true`), materiais compartilhados, rotação livre (`Scroll`/`R`) e **miniaturas/prints 3D reais** geradas via renderer offscreen temporário no menu **Objetos**.
+  - **3 Postes de Rua Otimizados (`LampAssets.ts`):** **Clássico** (`0.58x`), **Jardim** (`0.58x`, fino e sem vinhas) e **Duplo** (`0.62x`), com prints 3D reais no menu, **rotação em 8 passos de 45°**, **snap 3×3 por cursor** (centro, 4 bordas e 4 cantos), **múltiplos postes por tile** (`extraLamps` compatível com o formato de save) e **remoção seletiva** do poste mais próximo do mouse.
+  - **Previsualizações translúcidas no *hover* para todas as ferramentas:** trilhos (com auto-alinhamento ao eixo vizinho), túnel (somente perto de borda válida `dot >= 0.16`), pontes/viadutos, rampas, estruturas, árvores e postes.
+  - **Túneis em arco e UX de clique/remoção (`TrackNetwork.ts`, `DioramaScene.ts`):** novo portal em arco de tijolo terracota com estrutura de madeira, pedra clara, lanterna emissiva e abertura `0.46 × 0.51` (folga confortável para a Maria Fumaça). Clique em esquina abre **1 portal** no lado clicado (e 2º clique abre outra saída); arrastar ao longo da montanha cria apenas trilho subterrâneo sem portais acidentais; **Remover** perto de uma boca aberta apaga **só aquela boca** preservando o trilho dentro da montanha. Normalização indexed/non-indexed em `addMergedGroup`.
+  - **Pontes, Viadutos e Rampas Modulares (`TrackNetwork.ts`, `TrainSystem.ts`):** guarda-corpos automáticos nos lados livres + lanterna de canto na Ponte Plana (corrigido check `!== null`); **Viaduto automático** (pedra sólida sem trilho embaixo / arco de tijolo vazado quando há trilho embaixo, sem *Z-fighting*); priorização de subida na rampa para o viaduto (`level + 1` + `blockedByRampHighEnd`); **fumaça do trem pausada** também ao passar sob viadutos.
+  - **Otimização do Raio-X (`DioramaScene.ts`, `TrackNetwork.ts`):** early-return em `setTunnelXRay`, `mat.needsUpdate` apenas ao mudar `transparent`, *fade* suave (`0.20–0.26`) em viadutos/trilhos superiores e ocultação de blocos/neve estritamente acima de `xrayLevel + 1` para reduzir *overdraw* na GPU.
 
 ---
 

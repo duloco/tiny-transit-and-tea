@@ -6,6 +6,8 @@ import { AudioSystem } from './systems/AudioSystem';
 import { CozyScore, POSTCARDS } from './systems/CozyScore';
 import { SaveSystem } from './systems/SaveSystem';
 import { DioramaScene } from './world/DioramaScene';
+import { TREE_VARIANTS, generateTreeThumbnails } from './world/TreeAssets';
+import { LAMP_VARIANTS, generateLampThumbnails } from './world/LampAssets';
 
 type ToolMode =
   | 'inspect'
@@ -16,8 +18,17 @@ type ToolMode =
   | 'bakery'
   | 'greenhouse'
   | 'observatory'
+  | 'train_station'
   | 'tree'
+  | 'tree_blossom'
+  | 'tree_pine'
+  | 'tree_oak'
+  | 'tree_willow'
+  | 'tree_cypress'
   | 'lantern'
+  | 'lantern_iron'
+  | 'lantern_garden'
+  | 'lantern_harbor'
   | 'terrain_up'
   | 'terrain_down'
   | 'terrain_ramp'
@@ -46,6 +57,38 @@ container.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const isoCamera = new IsoCamera(window.innerWidth / window.innerHeight, renderer.domElement);
 const atmosphere = new Atmosphere(scene);
+function isTreeTool(
+  tool: ToolMode,
+): tool is 'tree' | 'tree_blossom' | 'tree_pine' | 'tree_oak' | 'tree_willow' | 'tree_cypress' {
+  return tool === 'tree' || tool.startsWith('tree_');
+}
+
+function isLampTool(
+  tool: ToolMode,
+): tool is 'lantern' | 'lantern_iron' | 'lantern_garden' | 'lantern_harbor' {
+  return tool === 'lantern' || tool.startsWith('lantern_');
+}
+
+function isRotatableLampTool(tool: ToolMode): boolean {
+  return isLampTool(tool) || isTreeTool(tool);
+}
+
+const treeThumbs = generateTreeThumbnails(88);
+for (const { id } of TREE_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-tree-thumb="${id}"]`);
+  if (img && treeThumbs[id]) {
+    img.src = treeThumbs[id];
+  }
+}
+
+const lampThumbs = generateLampThumbnails(88);
+for (const { id } of LAMP_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-lamp-thumb="${id}"]`);
+  if (img && lampThumbs[id]) {
+    img.src = lampThumbs[id];
+  }
+}
+
 const diorama = new DioramaScene(scene);
 const audio = new AudioSystem();
 const cozy = new CozyScore();
@@ -62,6 +105,7 @@ let activeTool: ToolMode = 'inspect';
 let isPainting = false;
 let batchChanged = false;
 let hoveredTile: ReturnType<DioramaScene['getTileFromObject']> = null;
+let hoveredPoint: THREE.Vector3 | null = null;
 let lastPaintedTile: ReturnType<DioramaScene['getTileFromObject']> = null;
 let bridgeDragLevel: number | null = null;
 
@@ -207,7 +251,11 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       } else if (!asTunnel) {
         lastPaintedTile = tile;
       }
-    } else if (asTunnel ? diorama.placeTunnel(tile) : diorama.placeTrack(tile)) {
+    } else if (
+      asTunnel
+        ? diorama.placeTunnel(tile, true, hoveredPoint ?? undefined)
+        : diorama.placeTrack(tile)
+    ) {
       batchChanged = true;
       audio.playPlaceTrack();
       lastPaintedTile = tile;
@@ -215,15 +263,16 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       lastPaintedTile = tile;
     }
   } else if (
-    activeTool === 'tree' ||
-    activeTool === 'lantern' ||
+    isTreeTool(activeTool) ||
+    isLampTool(activeTool) ||
     activeTool === 'cottage' ||
     activeTool === 'tea_house' ||
     activeTool === 'bakery' ||
     activeTool === 'greenhouse' ||
-    activeTool === 'observatory'
+    activeTool === 'observatory' ||
+    activeTool === 'train_station'
   ) {
-    if (diorama.placeProp(tile, activeTool)) {
+    if (diorama.placeProp(tile, activeTool, true, undefined, undefined, hoveredPoint)) {
       batchChanged = true;
       audio.playPlaceProp();
     }
@@ -268,7 +317,7 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       audio.playPlaceTrack();
     }
   } else if (activeTool === 'erase') {
-    if (diorama.removeProp(tile)) {
+    if (diorama.removeProp(tile, hoveredPoint)) {
       batchChanged = true;
       audio.playRemove();
     }
@@ -277,13 +326,20 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
 
 function isStructureTool(
   tool: ToolMode,
-): tool is 'cottage' | 'tea_house' | 'bakery' | 'greenhouse' | 'observatory' {
+): tool is
+  | 'cottage'
+  | 'tea_house'
+  | 'bakery'
+  | 'greenhouse'
+  | 'observatory'
+  | 'train_station' {
   return (
     tool === 'cottage' ||
     tool === 'tea_house' ||
     tool === 'bakery' ||
     tool === 'greenhouse' ||
-    tool === 'observatory'
+    tool === 'observatory' ||
+    tool === 'train_station'
   );
 }
 
@@ -293,12 +349,15 @@ function updateHoveredTile(clientX: number, clientY: number): void {
 
   raycaster.setFromCamera(pointer, isoCamera.camera);
   if (diorama.isXRayEnabled()) {
-    hoveredTile = diorama.getTileFromRay(raycaster.ray);
+    const rayHit = diorama.getTileHitFromRay(raycaster.ray);
+    hoveredTile = rayHit?.tile ?? null;
+    hoveredPoint = rayHit?.point ?? null;
   } else {
     const hits = raycaster.intersectObjects(diorama.getRaycastTargets(), false);
     hoveredTile = hits.length > 0 ? diorama.getTileFromObject(hits[0].object) : null;
+    hoveredPoint = hits.length > 0 ? hits[0].point : null;
   }
-  diorama.setHoveredTile(hoveredTile);
+  diorama.setHoveredTile(hoveredTile, hoveredPoint);
 
   if (statusHint) {
     if (activeTool === 'terrain_ramp') {
@@ -309,7 +368,9 @@ function updateHoveredTile(clientX: number, clientY: number): void {
       statusHint.textContent = 'Viaduto: passa por cima de trilho/terreno (+1 nível) · Arraste para estender';
     } else if (activeTool === 'bridge_flat') {
       statusHint.textContent = 'Ponte Plana: constrói sobre rio ou continua no mesmo nível · Arraste para estender';
-    } else if (isStructureTool(activeTool)) {
+    } else if (isLampTool(activeTool)) {
+      statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;
     } else if (hoveredTile) {
       const activeLvl = diorama.isXRayEnabled()
@@ -351,9 +412,16 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
   if (e.button === 0 && activeTool !== 'inspect') {
     updateHoveredTile(e.clientX, e.clientY);
     if (!hoveredTile) return;
-    // Allow starting track drag from an existing surface track (e.g. hill -> grass to build a ramp);
-    // only block starting tunnel drag from an existing tunnel.
+    // Allow starting track drag from an existing surface track (e.g. hill -> grass to build a ramp).
+    // On an existing tunnel, allow a single click to open an extra portal on a closed exterior side
+    // without starting a tunnel drag.
     if (activeTool === 'tunnel' && diorama.isTunnel(hoveredTile.gx, hoveredTile.gz)) {
+      diorama.beginEditBatch();
+      const opened = diorama.placeTunnel(hoveredTile, true, hoveredPoint ?? undefined);
+      if (opened) {
+        audio.playPlaceTrack();
+      }
+      diorama.commitEditBatch(opened);
       return;
     }
     isPainting = true;
@@ -551,7 +619,9 @@ envDrawerBtn?.addEventListener('click', () => {
 function setActiveTool(tool: ToolMode): void {
   activeTool = tool;
   isoCamera.setLeftDragPan(tool === 'inspect');
-  isoCamera.setWheelZoom(!isRampTool(tool) && !isStructureTool(tool));
+  isoCamera.setWheelZoom(
+    !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),
+  );
   if (tool === 'tunnel' && !xrayUserEnabled) {
     xrayUserEnabled = true;
   } else if (tool === 'track' && xrayUserEnabled) {
@@ -559,8 +629,18 @@ function setActiveTool(tool: ToolMode): void {
   }
   syncXRayState();
   diorama.setRampPreviewEnabled(isRampTool(tool));
-  diorama.setStructurePreviewKind(isStructureTool(tool) ? tool : null);
-  rotatePieceBtn?.classList.toggle('hidden', !isRampTool(tool) && !isStructureTool(tool));
+  diorama.setTrackPreviewEnabled(tool === 'track');
+  diorama.setTunnelPreviewEnabled(tool === 'tunnel');
+  diorama.setBridgePreviewMode(
+    tool === 'bridge_flat' ? 'flat' : tool === 'bridge_overpass' ? 'overpass' : null,
+  );
+  diorama.setStructurePreviewKind(
+    isStructureTool(tool) || isTreeTool(tool) || isLampTool(tool) ? tool : null,
+  );
+  rotatePieceBtn?.classList.toggle(
+    'hidden',
+    !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),
+  );
 
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === tool);
@@ -592,7 +672,13 @@ renderer.domElement.addEventListener(
         const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
       }
-    } else if (isStructureTool(activeTool)) {
+    } else if (isLampTool(activeTool)) {
+      e.preventDefault();
+      diorama.rotateLamp(e.deltaY > 0 ? 1 : -1);
+      if (statusHint) {
+        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+      }
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       e.preventDefault();
       diorama.rotateStructure(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
@@ -686,7 +772,12 @@ window.addEventListener('keydown', (e) => {
         const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
       }
-    } else if (isStructureTool(activeTool)) {
+    } else if (isLampTool(activeTool)) {
+      diorama.rotateLamp(1);
+      if (statusHint) {
+        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+      }
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       diorama.rotateStructure(1);
       if (statusHint) {
         statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;

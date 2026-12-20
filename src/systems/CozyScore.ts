@@ -8,6 +8,7 @@ export interface WorldStats {
     tea_house: boolean;
     bakery: boolean;
     observatory: boolean;
+    train_station: boolean;
   };
   isTwilight: boolean;
 }
@@ -97,7 +98,8 @@ export class CozyScore {
       stats.cottages * 5 +
       (stats.stations.tea_house ? 8 : 0) +
       (stats.stations.bakery ? 8 : 0) +
-      (stats.stations.observatory ? 8 : 0);
+      (stats.stations.observatory ? 8 : 0) +
+      (stats.stations.train_station ? 12 : 0);
 
     const newlyUnlocked: PostcardDef[] = [];
     for (const card of POSTCARDS) {
