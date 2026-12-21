@@ -90,6 +90,45 @@ export class AudioSystem {
     osc2.stop(now + 0.44);
   }
 
+  public playChooChoo(): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+
+    const triggerBlast = (startOffset: number, duration: number, peakGain: number): void => {
+      if (!this.ctx) return;
+      const t0 = this.ctx.currentTime + startOffset;
+      const freqs: [number, OscillatorType, number][] = [
+        [392.0, 'sine', 1.0], // G4 (richer lower whistle body)
+        [493.88, 'triangle', 0.78], // B4
+        [587.33, 'sine', 0.45], // D5
+      ];
+      const master = this.ctx.createGain();
+      master.gain.setValueAtTime(0.001, t0);
+      master.gain.exponentialRampToValueAtTime(peakGain, t0 + 0.11);
+      master.gain.setValueAtTime(peakGain * 0.92, t0 + duration * 0.62);
+      master.gain.exponentialRampToValueAtTime(0.001, t0 + duration);
+      master.connect(this.ctx.destination);
+
+      for (const [freq, type, weight] of freqs) {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, t0);
+        osc.frequency.exponentialRampToValueAtTime(freq * 0.97, t0 + duration);
+        g.gain.setValueAtTime(weight, t0);
+        osc.connect(g);
+        g.connect(master);
+        osc.start(t0);
+        osc.stop(t0 + duration + 0.04);
+      }
+    };
+
+    // Slower, warmer cozy double steam whistle: tchoooo... tchoooooo!
+    triggerBlast(0, 0.52, 0.062);
+    triggerBlast(0.7, 0.88, 0.072);
+  }
+
   private playTone(
     freqStart: number,
     freqEnd: number,

@@ -84,6 +84,89 @@ canvas:active {
   padding: 8px 16px;
 }
 
+.title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.whistle-cord {
+  pointer-events: auto;
+  appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: 28px;
+  height: 64px;
+  cursor: pointer;
+  transform-origin: top center;
+  filter: drop-shadow(0 4px 6px rgba(45, 32, 20, 0.2));
+  transition: transform 0.16s ease;
+}
+
+.whistle-cord:hover {
+  transform: rotate(5deg);
+}
+
+.whistle-cord:active {
+  transform: translateY(8px);
+}
+
+.whistle-cord.pulling {
+  animation: whistlePull 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.whistle-cord svg {
+  width: 28px;
+  height: 64px;
+  display: block;
+}
+
+.cord-ring {
+  fill: none;
+  stroke: #a67c37;
+  stroke-width: 2.2;
+}
+
+.cord-line {
+  stroke: #8f6b47;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+
+.cord-bob-top {
+  fill: #a67c37;
+}
+
+.cord-bob {
+  fill: #c95d46;
+  stroke: #7c3829;
+  stroke-width: 1.4;
+}
+
+.cord-highlight {
+  fill: rgba(255, 240, 220, 0.45);
+}
+
+.cord-tip {
+  fill: #d4a44a;
+}
+
+@keyframes whistlePull {
+  0% {
+    transform: translateY(0) scaleY(1);
+  }
+  28% {
+    transform: translateY(12px) scaleY(1.06);
+  }
+  60% {
+    transform: translateY(-2px) scaleY(0.98);
+  }
+  100% {
+    transform: translateY(0) scaleY(1);
+  }
+}
+
 .title-pill .dot {
   width: 10px;
   height: 10px;

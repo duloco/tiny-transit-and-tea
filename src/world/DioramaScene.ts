@@ -929,6 +929,9 @@ export class DioramaScene {
     }
 
     const dir = this.getCurrentRampDir();
+    if (this.hasTunnelPortalBlockingRamp(tile, dir)) {
+      return false;
+    }
     const isSameManual =
       tile.manualRamp &&
       tile.rampDir !== null &&
@@ -1169,6 +1172,17 @@ export class DioramaScene {
     return added;
   }
 
+  private hasTunnelPortalBlockingRamp(lower: TileData, dir: [number, number]): boolean {
+    const upper = this.tiles[lower.gx + dir[0]]?.[lower.gz + dir[1]];
+    if (!upper) return false;
+    const d = TRACK_DIRS.find((item) => item.dx === dir[0] && item.dz === dir[1]);
+    if (!d) return false;
+    const lowerLvl = this.getSurfaceLevel(lower);
+    const tunnelNode = this.tracks.getNodeAt(upper.gx, upper.gz, lowerLvl);
+    if (!tunnelNode || !tunnelNode.isTunnel) return false;
+    return tunnelNode.tunnelOpenDirs?.has(d.opposite) ?? false;
+  }
+
   public connectTrackRamp(from: TileData, to: TileData): boolean {
     const dx = to.gx - from.gx;
     const dz = to.gz - from.gz;
@@ -1184,6 +1198,8 @@ export class DioramaScene {
     if (lowerSurfaceLvl < 1 || lowerSurfaceLvl >= 6) return false;
 
     const rampDir: [number, number] = [upper.gx - lower.gx, upper.gz - lower.gz];
+    if (this.hasTunnelPortalBlockingRamp(lower, rampDir)) return false;
+
     lower.manualRamp = true;
     this.applyTileRamp(lower, rampDir, upper.elevation);
 
@@ -1541,6 +1557,21 @@ export class DioramaScene {
     const next = !this.train.isPaused();
     this.train.setPaused(next);
     return next;
+  }
+
+  public blowWhistle(): void {
+    this.train.triggerWhistleSteam();
+  }
+
+  public moveTrainToTile(tile: TileData): boolean {
+    const activeLvl = this.tunnelXRayEnabled ? this.xrayLevel : this.getSurfaceLevel(tile);
+    let node = this.tracks.getNodeAt(tile.gx, tile.gz, activeLvl);
+    if (!node) {
+      const nodes = this.tracks.getNodesAt(tile.gx, tile.gz);
+      if (nodes.length === 0) return false;
+      node = nodes.sort((a, b) => b.level - a.level)[0];
+    }
+    return this.train.moveToNode(this.tracks, node);
   }
 
   public rotatePlacement(): number {

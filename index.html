@@ -14,12 +14,30 @@
     <div class="hud">
       <header class="hud-top">
         <div class="hud-left-col">
-          <div class="pill title-pill">
-            <span class="dot"></span>
-            <div>
-              <h1>Tiny Transit &amp; Tea</h1>
-              <p class="subtitle">Maquete Ferroviária Cozy</p>
+          <div class="title-row">
+            <div class="pill title-pill">
+              <span class="dot"></span>
+              <div>
+                <h1>Tiny Transit &amp; Tea</h1>
+                <p class="subtitle">Maquete Ferroviária Cozy</p>
+              </div>
             </div>
+
+            <button
+              class="whistle-cord"
+              id="whistle-cord-btn"
+              title="Puxar apito da Maria Fumaça (Tchoo-Tchoo!)"
+              aria-label="Apito do trem"
+            >
+              <svg viewBox="0 0 28 64" aria-hidden="true">
+                <circle class="cord-ring" cx="14" cy="6" r="4" />
+                <line class="cord-line" x1="14" y1="10" x2="14" y2="38" />
+                <path class="cord-bob-top" d="M10 38h8l1 4H9z" />
+                <rect class="cord-bob" x="8" y="42" width="12" height="14" rx="5" />
+                <rect class="cord-highlight" x="10.5" y="44.5" width="2.4" height="8.5" rx="1.2" />
+                <circle class="cord-tip" cx="14" cy="58" r="2.2" />
+              </svg>
+            </button>
           </div>
 
           <div class="pill vertical-pill icon-rail" role="group" aria-label="Postais e Maquete">
@@ -74,6 +92,7 @@
           <button class="chip" id="snow-toggle">Neve</button>
           <button class="chip active" id="sound-toggle">Som: On</button>
           <button class="chip active" id="train-toggle">Trem: On</button>
+          <button class="chip" id="move-train-btn" title="Clique em um trilho para reposicionar o trem (ou dê duplo clique no modo Inspecionar)">Mover Trem</button>
           <div class="divider-h"></div>
           <button class="chip" id="xray-toggle" title="Visualização Raio-X (X)">Raio-X</button>
           <div class="level-row" role="group" aria-label="Nível Raio-X">

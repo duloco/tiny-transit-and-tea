@@ -11,6 +11,7 @@ interface SteamPuff {
   mat: THREE.MeshStandardMaterial;
   age: number;
   maxAge: number;
+  scaleMult: number;
   vel: THREE.Vector3;
   rotVel: THREE.Vector3;
   active: boolean;
@@ -46,6 +47,8 @@ export class TrainSystem {
   private paused = false;
   private speed = 1.75;
   private puffTimer = 0;
+  private whistleTimer = 0;
+  private whistlePuffCooldown = 0;
   private stationStopTimer = 0;
   private lastStoppedTileKey = '';
 
@@ -86,6 +89,7 @@ export class TrainSystem {
         mat,
         age: 0,
         maxAge: 1.1,
+        scaleMult: 1,
         vel: new THREE.Vector3(),
         rotVel: new THREE.Vector3(),
         active: false,
@@ -111,6 +115,13 @@ export class TrainSystem {
 
   public isPaused(): boolean {
     return this.paused;
+  }
+
+  public triggerWhistleSteam(): void {
+    if (!this.initialized) return;
+    this.whistleTimer = 1.55;
+    this.whistlePuffCooldown = 0;
+    this.spawnPuff(1.6, true);
   }
 
   public getApproachEntryDir(
@@ -184,8 +195,10 @@ export class TrainSystem {
     let curNode = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
     if (!curNode) {
       if (!this.stepBackToPreviousTrack(tracks)) {
-        this.updateSteam(dt, false);
-        return;
+        if (!this.relocateToNearestOrHide(tracks)) {
+          this.updateSteam(dt, false);
+          return;
+        }
       }
       curNode = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
       if (!curNode) {
@@ -354,24 +367,59 @@ export class TrainSystem {
     return false;
   }
 
-  private tryInitialize(tracks: TrackNetwork): boolean {
-    const node = tracks.getNodeNearWorldPos(this.startPos, 1.2);
+  public moveToNode(tracks: TrackNetwork, node: TrackNode): boolean {
     if (!node) return false;
+    this.startPos.copy(node.worldPos);
+    this.hasStartPos = true;
+    return this.spawnAtNode(tracks, node);
+  }
 
+  private hideAndReset(): void {
+    for (const car of this.cars) car.visible = false;
+    this.initialized = false;
+    this.trail.length = 0;
+    this.stationStopTimer = 0;
+    this.entryDir = null;
+    this.exitDir = null;
+  }
+
+  private relocateToNearestOrHide(tracks: TrackNetwork): boolean {
+    const all = Array.from(tracks.getAllNodes());
+    if (all.length === 0) {
+      this.hideAndReset();
+      return false;
+    }
+
+    const refPos =
+      this.cars[0].position.lengthSq() > 0.0001 ? this.cars[0].position : this.startPos;
+    let nearest: TrackNode = all[0];
+    let bestDistSq = refPos.distanceToSquared(nearest.worldPos);
+    for (let i = 1; i < all.length; i++) {
+      const dSq = refPos.distanceToSquared(all[i].worldPos);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        nearest = all[i];
+      }
+    }
+
+    this.startPos.copy(nearest.worldPos);
+    return this.spawnAtNode(tracks, nearest);
+  }
+
+  private spawnAtNode(tracks: TrackNetwork, node: TrackNode): boolean {
     const firstExit = tracks.chooseExitDir(node, null);
-    if (!firstExit) return false;
-
     this.curGx = node.gx;
     this.curGz = node.gz;
     this.curLevel = node.level;
-    this.entryDir = firstExit.opposite;
-    this.exitDir = firstExit.key;
+    this.entryDir = firstExit ? firstExit.opposite : 'W';
+    this.exitDir = firstExit ? firstExit.key : null;
+    this.stationStopTimer = 0;
 
     const { curve, length } = this.buildTileCurve(tracks, node, this.entryDir, this.exitDir);
     this.tileDist = length * 0.5;
     this.totalDist = 2.0;
 
-    const u = THREE.MathUtils.clamp(this.tileDist / length, 0, 1);
+    const u = THREE.MathUtils.clamp(this.tileDist / Math.max(0.001, length), 0, 1);
     const pos = curve.getPointAt(u);
     const tan = curve.getTangentAt(u).normalize();
 
@@ -387,7 +435,23 @@ export class TrainSystem {
 
     for (const car of this.cars) car.visible = true;
     this.initialized = true;
+    this.placeCar(this.cars[0], pos, tan);
+    for (let i = 1; i < this.cars.length; i++) {
+      const sample = this.sampleTrail(this.totalDist - this.carOffsets[i]);
+      this.placeCar(this.cars[i], sample.pos, sample.forward);
+    }
     return true;
+  }
+
+  private tryInitialize(tracks: TrackNetwork): boolean {
+    let node = tracks.getNodeNearWorldPos(this.startPos, 1.2);
+    if (!node) {
+      const all = Array.from(tracks.getAllNodes());
+      if (all.length === 0) return false;
+      node = all[0];
+      this.startPos.copy(node.worldPos);
+    }
+    return this.spawnAtNode(tracks, node);
   }
 
   private buildTileCurve(
@@ -460,6 +524,19 @@ export class TrainSystem {
   }
 
   private updateSteam(dt: number, emitting: boolean, idleWisp = false): void {
+    if (this.whistleTimer > 0) {
+      this.whistleTimer = Math.max(0, this.whistleTimer - dt);
+      const inBlast =
+        this.whistleTimer > 1.03 || (this.whistleTimer < 0.85 && this.whistleTimer > 0.04);
+      if (inBlast) {
+        this.whistlePuffCooldown -= dt;
+        if (this.whistlePuffCooldown <= 0) {
+          this.whistlePuffCooldown = 0.085;
+          this.spawnPuff(1.65, true);
+        }
+      }
+    }
+
     const interval = emitting ? 0.042 : idleWisp ? 0.45 : 0;
     if (interval > 0) {
       this.puffTimer += dt;
@@ -485,14 +562,14 @@ export class TrainSystem {
 
       // Solid connected plume near chimney that swells, then breaks into small shrinking wisps
       const scale =
-        t < 0.52
+        (t < 0.52
           ? 0.55 + (t / 0.52) * 1.65
-          : Math.max(0.02, 2.2 * Math.pow(1 - (t - 0.52) / 0.48, 1.35));
+          : Math.max(0.02, 2.2 * Math.pow(1 - (t - 0.52) / 0.48, 1.35))) * p.scaleMult;
       p.mesh.scale.setScalar(scale);
     }
   }
 
-  private spawnPuff(strength = 1): void {
+  private spawnPuff(strength = 1, isWhistle = false): void {
     const puff = this.steamPuffs.find((p) => !p.active);
     if (!puff) return;
 
@@ -502,16 +579,19 @@ export class TrainSystem {
 
     puff.active = true;
     puff.age = 0;
-    puff.maxAge = (1.35 + Math.random() * 0.3) * (0.75 + 0.25 * strength);
+    puff.maxAge = isWhistle
+      ? 1.7 + Math.random() * 0.25
+      : (1.35 + Math.random() * 0.3) * (0.75 + 0.25 * strength);
+    puff.scaleMult = isWhistle ? 2.15 : 1.0;
     puff.mesh.position.copy(worldPos);
     puff.mesh.position.y -= 0.015;
     puff.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-    puff.mesh.scale.setScalar(0.55 * strength);
+    puff.mesh.scale.setScalar(0.55 * puff.scaleMult);
     puff.mesh.visible = true;
     puff.vel.set(
-      (Math.random() - 0.5) * 0.04,
-      (0.22 + Math.random() * 0.06) * (0.75 + 0.25 * strength),
-      (Math.random() - 0.5) * 0.04,
+      (Math.random() - 0.5) * (isWhistle ? 0.14 : 0.04),
+      (isWhistle ? 0.55 : 0.22 + Math.random() * 0.06) * (0.75 + 0.25 * strength),
+      (Math.random() - 0.5) * (isWhistle ? 0.14 : 0.04),
     );
     puff.rotVel.set(
       (Math.random() - 0.5) * 0.25,

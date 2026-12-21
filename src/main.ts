@@ -111,6 +111,7 @@ diorama.onStationStop = () => {
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let activeTool: ToolMode = 'inspect';
+let moveTrainMode = false;
 let isPainting = false;
 let batchChanged = false;
 let hoveredTile: ReturnType<DioramaScene['getTileFromObject']> = null;
@@ -662,6 +663,17 @@ renderer.domElement.addEventListener('click', (e) => {
     const activeLvl = diorama.isXRayEnabled()
       ? diorama.getXRayLevel()
       : diorama.getSurfaceLevel(hoveredTile);
+    if (moveTrainMode) {
+      if (diorama.moveTrainToTile(hoveredTile)) {
+        audio.playWhistle();
+        showToast('Trem reposicionado!');
+        moveTrainMode = false;
+        moveTrainBtn?.classList.remove('active');
+      } else {
+        showToast('Clique sobre um trilho para mover o trem.');
+      }
+      return;
+    }
     if (diorama.isTJunction(hoveredTile.gx, hoveredTile.gz, activeLvl)) {
       diorama.toggleSwitch(hoveredTile.gx, hoveredTile.gz, activeLvl);
       audio.playSwitch();
@@ -941,6 +953,34 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
 });
 
 const trainToggle = document.getElementById('train-toggle');
+const whistleCordBtn = document.getElementById('whistle-cord-btn');
+whistleCordBtn?.addEventListener('click', () => {
+  whistleCordBtn.classList.remove('pulling');
+  void whistleCordBtn.offsetWidth;
+  whistleCordBtn.classList.add('pulling');
+  audio.playChooChoo();
+  diorama.blowWhistle();
+});
+const moveTrainBtn = document.getElementById('move-train-btn');
+moveTrainBtn?.addEventListener('click', () => {
+  moveTrainMode = !moveTrainMode;
+  moveTrainBtn.classList.toggle('active', moveTrainMode);
+  if (moveTrainMode) {
+    setOpenCategory(null);
+    setActiveTool('inspect');
+    showToast('Clique em um trilho para mover o trem!');
+  }
+});
+
+renderer.domElement.addEventListener('dblclick', (e) => {
+  if (photoMode || activeTool !== 'inspect') return;
+  updateHoveredTile(e.clientX, e.clientY);
+  if (hoveredTile && diorama.moveTrainToTile(hoveredTile)) {
+    audio.playWhistle();
+    showToast('Trem reposicionado!');
+  }
+});
+
 trainToggle?.addEventListener('click', () => {
   const paused = diorama.toggleTrainPause();
   trainToggle.textContent = paused ? 'Trem: Pausa' : 'Trem: On';
