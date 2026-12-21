@@ -368,6 +368,14 @@ canvas:active {
   font-size: 0.72rem !important;
 }
 
+.sub-divider {
+  width: 1px;
+  height: 28px;
+  background: var(--border-warm);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
 #app,
 #app canvas {
   touch-action: none;

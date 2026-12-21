@@ -746,36 +746,71 @@ export class DioramaScene {
     return list;
   }
 
+  public getEyedropperToolAt(tile: TileData): PropType | 'track' | 'tunnel' | null {
+    if (tile.prop) return tile.prop.type;
+    if (this.tunnelXRayEnabled && this.tracks.isTunnel(tile.gx, tile.gz, this.xrayLevel)) {
+      return 'tunnel';
+    }
+    if (this.hasSurfaceTrack(tile)) return 'track';
+    if (this.isTunnel(tile.gx, tile.gz)) return 'tunnel';
+    return null;
+  }
+
+  private setPreviewInvalidTint(invalid: boolean): void {
+    this.structurePreviewGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material as THREE.MeshStandardMaterial;
+      if (obj.userData.origColor === undefined) {
+        obj.userData.origColor = mat.color.getHex();
+        obj.userData.origEmissive = mat.emissive ? mat.emissive.getHex() : 0x000000;
+        obj.userData.origEmissiveIntensity = mat.emissiveIntensity ?? 0;
+      }
+      if (invalid) {
+        mat.color.setHex(0xd9534f);
+        if (mat.emissive) {
+          mat.emissive.setHex(0x8c2420);
+          mat.emissiveIntensity = 0.45;
+        }
+        mat.opacity = 0.45;
+      } else {
+        mat.color.setHex(obj.userData.origColor);
+        if (mat.emissive) {
+          mat.emissive.setHex(obj.userData.origEmissive);
+          mat.emissiveIntensity = obj.userData.origEmissiveIntensity;
+        }
+        mat.opacity = 0.55;
+      }
+    });
+  }
+
   private updateStructurePreview(tile: TileData | null): void {
-    const isLampPreview = Boolean(this.structurePreviewKind && isLampPropType(this.structurePreviewKind));
-    const rotY = isLampPreview
-      ? this.lampRotStep * (Math.PI / 4)
-      : this.placementRotStep * (Math.PI / 2);
-    if (
-      !this.structurePreviewKind ||
-      !tile ||
-      tile.kind === 'water' ||
-      tile.kind === 'summit' ||
-      this.tracks.hasNode(tile.gx, tile.gz, this.getSurfaceLevel(tile)) ||
-      (tile.prop && (!isLampPreview || !isLampPropType(tile.prop.type))) ||
-      (this.structurePreviewKind === 'train_station' && !this.canOccupyPartner(tile, rotY))
-    ) {
+    if (!this.structurePreviewKind || !tile) {
       this.structurePreviewGroup.visible = false;
       return;
     }
+    const isLampPreview = isLampPropType(this.structurePreviewKind);
+    const rotY = isLampPreview
+      ? this.lampRotStep * (Math.PI / 4)
+      : this.placementRotStep * (Math.PI / 2);
+    const world = this.gridToWorld(tile.gx, tile.gz);
+    const { ox, oz } = isLampPreview
+      ? this.computeLampSnapOffset(world, this.lastHoveredPoint)
+      : { ox: 0, oz: 0 };
+
+    const isInvalid =
+      tile.kind === 'water' ||
+      tile.kind === 'summit' ||
+      this.tracks.hasNode(tile.gx, tile.gz, this.getSurfaceLevel(tile)) ||
+      Boolean(tile.prop && (!isLampPreview || !isLampPropType(tile.prop.type))) ||
+      (this.structurePreviewKind === 'train_station' && !this.canOccupyPartner(tile, rotY)) ||
+      (isLampPreview && this.hasLampAtOffset(tile, ox, oz));
+
     if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
       const isCherry = (tile.gx + tile.gz) % 3 === 0;
       this.previewCherryTree.visible = isCherry;
       this.previewPineTree.visible = !isCherry;
     }
-    const world = this.gridToWorld(tile.gx, tile.gz);
-    const { ox, oz } = isLampPreview
-      ? this.computeLampSnapOffset(world, this.lastHoveredPoint)
-      : { ox: 0, oz: 0 };
-    if (isLampPreview && this.hasLampAtOffset(tile, ox, oz)) {
-      this.structurePreviewGroup.visible = false;
-      return;
-    }
+    this.setPreviewInvalidTint(isInvalid);
     this.structurePreviewGroup.position.set(world.x + ox, tile.topY, world.z + oz);
     this.structurePreviewGroup.rotation.y = rotY;
     this.structurePreviewGroup.visible = true;

@@ -8,6 +8,7 @@ import { SaveSystem } from './systems/SaveSystem';
 import { DioramaScene } from './world/DioramaScene';
 import { TREE_VARIANTS, generateTreeThumbnails } from './world/TreeAssets';
 import { LAMP_VARIANTS, generateLampThumbnails } from './world/LampAssets';
+import { STRUCTURE_VARIANTS, generateStructureThumbnails } from './world/StationAssets';
 
 type ToolMode =
   | 'inspect'
@@ -86,6 +87,14 @@ for (const { id } of LAMP_VARIANTS) {
   const img = document.querySelector<HTMLImageElement>(`[data-lamp-thumb="${id}"]`);
   if (img && lampThumbs[id]) {
     img.src = lampThumbs[id];
+  }
+}
+
+const structureThumbs = generateStructureThumbnails(96);
+for (const { id } of STRUCTURE_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-structure-thumb="${id}"]`);
+  if (img && structureThumbs[id]) {
+    img.src = structureThumbs[id];
   }
 }
 
@@ -361,17 +370,17 @@ function updateHoveredTile(clientX: number, clientY: number): void {
 
   if (statusHint) {
     if (activeTool === 'terrain_ramp') {
-      statusHint.textContent = `Rampa (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
+      statusHint.textContent = `Rampa (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (activeTool === 'bridge_ramp') {
-      statusHint.textContent = `Rampa de Ponte (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
+      statusHint.textContent = `Rampa de Ponte (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (activeTool === 'bridge_overpass') {
-      statusHint.textContent = 'Viaduto: passa por cima de trilho/terreno (+1 nível) · Arraste para estender';
+      statusHint.textContent = 'Viaduto (+1 nível) · Arraste para estender · Clique dir.: Remover';
     } else if (activeTool === 'bridge_flat') {
-      statusHint.textContent = 'Ponte Plana: constrói sobre rio ou continua no mesmo nível · Arraste para estender';
+      statusHint.textContent = 'Ponte Plana · Arraste para estender · Clique dir.: Remover';
     } else if (isLampTool(activeTool)) {
-      statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+      statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar · Clique dir.: Remover`;
     } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
-      statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;
+      statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (hoveredTile) {
       const activeLvl = diorama.isXRayEnabled()
         ? diorama.getXRayLevel()
@@ -397,21 +406,125 @@ function updateHoveredTile(clientX: number, clientY: number): void {
   }
 }
 
+let rightDownPos: { x: number; y: number } | null = null;
+let pendingTouchTap: {
+  x: number;
+  y: number;
+  tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>;
+  moved: boolean;
+} | null = null;
+let pendingTouchDragTimer: number | undefined;
+let pendingTouchDragTile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>> | null = null;
+const trackStrokeCreated: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>[] = [];
+
+function isSingleTapTool(tool: ToolMode): boolean {
+  return (
+    tool === 'inspect' ||
+    isStructureTool(tool) ||
+    isTreeTool(tool) ||
+    isLampTool(tool) ||
+    isRampTool(tool) ||
+    tool === 'terrain_up' ||
+    tool === 'terrain_down'
+  );
+}
+
+function clearPendingTouch(): void {
+  pendingTouchTap = null;
+  pendingTouchDragTile = null;
+  if (pendingTouchDragTimer !== undefined) {
+    window.clearTimeout(pendingTouchDragTimer);
+    pendingTouchDragTimer = undefined;
+  }
+}
+
+function startPaintOnTile(tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>): void {
+  isPainting = true;
+  batchChanged = false;
+  lastPaintedTile = null;
+  trackStrokeCreated.length = 0;
+  diorama.beginEditBatch();
+  const hadSurface = diorama.hasSurfaceTrack(tile);
+  applyActiveTool(tile);
+  if (activeTool === 'track' && !hadSurface && diorama.hasSurfaceTrack(tile)) {
+    trackStrokeCreated.push(tile);
+  }
+}
+
+function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>): void {
+  const picked = diorama.getEyedropperToolAt(tile);
+  if (!picked) return;
+  let tool: ToolMode | null = null;
+  let category: CategoryKey | null = null;
+  if (picked === 'track' || picked === 'tunnel') {
+    tool = picked;
+  } else if (picked === 'tree') {
+    tool = 'tree_oak';
+    category = 'objects';
+  } else if (picked === 'lantern') {
+    tool = 'lantern_iron';
+    category = 'objects';
+  } else if (picked.startsWith('tree_') || picked.startsWith('lantern_')) {
+    tool = picked as ToolMode;
+    category = 'objects';
+  } else {
+    tool = picked as ToolMode;
+    category = 'structures';
+  }
+  if (tool) {
+    setOpenCategory(category);
+    setActiveTool(tool);
+    showToast(`Ferramenta: ${tool}`);
+  }
+}
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (photoMode) return;
+  if (e.button === 2) {
+    rightDownPos = { x: e.clientX, y: e.clientY };
+    return;
+  }
   if (isoCamera.isMultiTouchActive()) {
+    clearPendingTouch();
     if (isPainting) {
       diorama.commitEditBatch(batchChanged);
       isPainting = false;
       batchChanged = false;
       lastPaintedTile = null;
       bridgeDragLevel = null;
+      trackStrokeCreated.length = 0;
     }
+    return;
+  }
+  if (e.button === 0 && e.altKey) {
+    updateHoveredTile(e.clientX, e.clientY);
+    if (hoveredTile) pickEyedropperTool(hoveredTile);
     return;
   }
   if (e.button === 0 && activeTool !== 'inspect') {
     updateHoveredTile(e.clientX, e.clientY);
     if (!hoveredTile) return;
+
+    // Mobile/touch: 1-finger drag pans on single-tap tools; short tap places on pointerup
+    if (e.pointerType === 'touch') {
+      clearPendingTouch();
+      if (isSingleTapTool(activeTool)) {
+        pendingTouchTap = { x: e.clientX, y: e.clientY, tile: hoveredTile, moved: false };
+        return;
+      }
+      // For drag-paint tools on touch, briefly wait 80ms so 2-finger pinch/pan never paints accidentally
+      const targetTile = hoveredTile;
+      pendingTouchDragTile = targetTile;
+      pendingTouchDragTimer = window.setTimeout(() => {
+        pendingTouchDragTimer = undefined;
+        if (!isoCamera.isMultiTouchActive() && pendingTouchDragTile === targetTile) {
+          startPaintOnTile(targetTile);
+        }
+        pendingTouchDragTile = null;
+      }, 80);
+      return;
+    }
+
     // Allow starting track drag from an existing surface track (e.g. hill -> grass to build a ramp).
     // On an existing tunnel, allow a single click to open an extra portal on a closed exterior side
     // without starting a tunnel drag.
@@ -424,27 +537,111 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       diorama.commitEditBatch(opened);
       return;
     }
-    isPainting = true;
-    batchChanged = false;
-    lastPaintedTile = null;
-    diorama.beginEditBatch();
-    applyActiveTool(hoveredTile);
+    startPaintOnTile(hoveredTile);
   }
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
   if (photoMode) return;
   if (isoCamera.isMultiTouchActive()) {
+    clearPendingTouch();
     isPainting = false;
     return;
   }
+  if (pendingTouchTap) {
+    if (Math.hypot(e.clientX - pendingTouchTap.x, e.clientY - pendingTouchTap.y) >= 10) {
+      pendingTouchTap.moved = true;
+    }
+  }
+  if (e.pointerType === 'touch' && pendingTouchDragTile && !isPainting) {
+    updateHoveredTile(e.clientX, e.clientY);
+    if (hoveredTile && (hoveredTile.gx !== pendingTouchDragTile.gx || hoveredTile.gz !== pendingTouchDragTile.gz)) {
+      window.clearTimeout(pendingTouchDragTimer);
+      pendingTouchDragTimer = undefined;
+      const firstTile = pendingTouchDragTile;
+      pendingTouchDragTile = null;
+      startPaintOnTile(firstTile);
+    }
+  }
   updateHoveredTile(e.clientX, e.clientY);
   if (isPainting && hoveredTile && activeTool !== 'inspect') {
+    // Safe backtrack undo for single track stroke (never touches pre-existing tracks)
+    if (activeTool === 'track' && trackStrokeCreated.length >= 2) {
+      const prev = trackStrokeCreated[trackStrokeCreated.length - 2];
+      if (hoveredTile.gx === prev.gx && hoveredTile.gz === prev.gz) {
+        const tip = trackStrokeCreated.pop();
+        if (tip && diorama.removeProp(tip)) {
+          audio.playRemove();
+          lastPaintedTile = prev;
+        }
+        return;
+      }
+    }
+    const hadSurface = activeTool === 'track' && diorama.hasSurfaceTrack(hoveredTile);
     applyActiveTool(hoveredTile);
+    if (
+      activeTool === 'track' &&
+      !hadSurface &&
+      diorama.hasSurfaceTrack(hoveredTile) &&
+      trackStrokeCreated[trackStrokeCreated.length - 1] !== hoveredTile
+    ) {
+      trackStrokeCreated.push(hoveredTile);
+    }
   }
 });
 
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (e) => {
+  // Touch single-tap placement (only if finger didn't drag to pan the camera)
+  if (e.pointerType === 'touch' && pendingTouchTap) {
+    const tap = pendingTouchTap;
+    pendingTouchTap = null;
+    if (!tap.moved && !isoCamera.isMultiTouchActive() && activeTool !== 'inspect') {
+      diorama.beginEditBatch();
+      batchChanged = false;
+      applyActiveTool(tap.tile);
+      diorama.commitEditBatch(batchChanged);
+      if (batchChanged) refreshProgressAndSave();
+      batchChanged = false;
+    }
+  }
+  // Touch quick tap on a drag-paint tool (released before 80ms)
+  if (e.pointerType === 'touch' && pendingTouchDragTile && !isPainting && !isoCamera.isMultiTouchActive()) {
+    const targetTile = pendingTouchDragTile;
+    clearPendingTouch();
+    if (activeTool === 'tunnel' && diorama.isTunnel(targetTile.gx, targetTile.gz)) {
+      diorama.beginEditBatch();
+      const opened = diorama.placeTunnel(targetTile, true, hoveredPoint ?? undefined);
+      if (opened) audio.playPlaceTrack();
+      diorama.commitEditBatch(opened);
+    } else {
+      startPaintOnTile(targetTile);
+      diorama.commitEditBatch(batchChanged);
+      if (batchChanged) refreshProgressAndSave();
+      isPainting = false;
+      batchChanged = false;
+      lastPaintedTile = null;
+      bridgeDragLevel = null;
+      trackStrokeCreated.length = 0;
+    }
+  }
+  clearPendingTouch();
+  // Short right-click deletes the hovered item (right-drag continues panning the camera)
+  if (e.button === 2 && rightDownPos && !photoMode) {
+    const moved = Math.hypot(e.clientX - rightDownPos.x, e.clientY - rightDownPos.y);
+    rightDownPos = null;
+    if (moved < 6) {
+      updateHoveredTile(e.clientX, e.clientY);
+      if (hoveredTile) {
+        diorama.beginEditBatch();
+        const removed = diorama.removeProp(hoveredTile, hoveredPoint ?? undefined);
+        diorama.commitEditBatch(removed);
+        if (removed) {
+          audio.playRemove();
+          refreshProgressAndSave();
+        }
+      }
+    }
+  }
   if (isPainting) {
     diorama.commitEditBatch(batchChanged);
     if (batchChanged) refreshProgressAndSave();
@@ -453,6 +650,7 @@ window.addEventListener('pointerup', () => {
   batchChanged = false;
   lastPaintedTile = null;
   bridgeDragLevel = null;
+  trackStrokeCreated.length = 0;
 });
 
 renderer.domElement.addEventListener('click', (e) => {
@@ -619,6 +817,7 @@ envDrawerBtn?.addEventListener('click', () => {
 function setActiveTool(tool: ToolMode): void {
   activeTool = tool;
   isoCamera.setLeftDragPan(tool === 'inspect');
+  isoCamera.setTouchSinglePan(isSingleTapTool(tool));
   isoCamera.setWheelZoom(
     !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),
   );
@@ -665,24 +864,26 @@ document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((btn) => {
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
+    // Plain Scroll always zooms the camera; Shift+Scroll rotates the active piece
+    if (!e.shiftKey) return;
     if (isRampTool(activeTool)) {
       e.preventDefault();
       diorama.rotateRamp(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
         const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
-        statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
+        statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar`;
       }
     } else if (isLampTool(activeTool)) {
       e.preventDefault();
       diorama.rotateLamp(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
-        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
       }
     } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       e.preventDefault();
       diorama.rotateStructure(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
-        statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;
+        statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Shift+Scroll ou R: Girar`;
       }
     }
   },
@@ -705,10 +906,10 @@ function setOpenCategory(category: CategoryKey | null): void {
   let firstInGroup: ToolMode | null = null;
   let currentStillInGroup = false;
 
-  subtoolsBar.querySelectorAll<HTMLButtonElement>('[data-group]').forEach((btn) => {
+  subtoolsBar.querySelectorAll<HTMLElement>('[data-group]').forEach((btn) => {
     const match = btn.dataset.group === category;
     btn.classList.toggle('hidden', !match);
-    if (match) {
+    if (match && btn.dataset.tool) {
       const t = btn.dataset.tool as ToolMode;
       if (!firstInGroup) firstInGroup = t;
       if (t === activeTool) currentStillInGroup = true;
@@ -790,8 +991,39 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'KeyX') {
     xrayUserEnabled = !xrayUserEnabled;
     syncXRayState();
-  } else if (e.code === 'Escape' && photoMode) {
-    setPhotoMode(false);
+  } else if (e.code === 'KeyC') {
+    isoCamera.resetView();
+    showToast('Câmera centralizada');
+  } else if (e.code === 'Digit1') {
+    setOpenCategory(null);
+    setActiveTool('inspect');
+  } else if (e.code === 'Digit2') {
+    setOpenCategory(null);
+    setActiveTool('track');
+  } else if (e.code === 'Digit3') {
+    setOpenCategory(null);
+    setActiveTool('tunnel');
+  } else if (e.code === 'Digit4') {
+    setOpenCategory('objects');
+  } else if (e.code === 'Digit5') {
+    setOpenCategory('structures');
+  } else if (e.code === 'Digit6') {
+    setOpenCategory('bridges');
+  } else if (e.code === 'Digit7') {
+    setOpenCategory('terrain');
+  } else if (e.code === 'Digit8') {
+    setOpenCategory(null);
+    setActiveTool('erase');
+  } else if (e.code === 'Escape') {
+    if (photoMode) {
+      setPhotoMode(false);
+    } else if (postcardModal && !postcardModal.classList.contains('hidden')) {
+      postcardModal.classList.add('hidden');
+    } else if (openCategory) {
+      setOpenCategory(null);
+    } else if (activeTool !== 'inspect') {
+      setActiveTool('inspect');
+    }
   }
 });
 

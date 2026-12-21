@@ -23,6 +23,7 @@ export class IsoCamera {
   private dragMoved = false;
   private wasMultiTouch = false;
   private allowLeftDragPan = true;
+  private allowTouchSinglePan = true;
   private allowWheelZoom = true;
   private lastPointer = new THREE.Vector2();
   private readonly activePointers = new Map<number, { x: number; y: number }>();
@@ -68,8 +69,18 @@ export class IsoCamera {
     this.yawStep += delta;
   }
 
+  public resetView(): void {
+    this.target.set(0, 0.5, 0);
+    this.targetZoom = 1.05;
+    this.yawStep = 0;
+  }
+
   public setLeftDragPan(enabled: boolean): void {
     this.allowLeftDragPan = enabled;
+  }
+
+  public setTouchSinglePan(enabled: boolean): void {
+    this.allowTouchSinglePan = enabled;
   }
 
   public setWheelZoom(enabled: boolean): void {
@@ -184,7 +195,10 @@ export class IsoCamera {
       }
 
       const canPan =
-        e.button === 1 || e.button === 2 || (e.button === 0 && this.allowLeftDragPan);
+        e.button === 1 ||
+        e.button === 2 ||
+        (e.button === 0 && this.allowLeftDragPan) ||
+        (e.pointerType === 'touch' && this.allowTouchSinglePan);
       if (canPan && this.activePointers.size === 1) {
         this.isDragging = true;
         this.dragMoved = false;
@@ -241,7 +255,8 @@ export class IsoCamera {
       'wheel',
       (e) => {
         e.preventDefault();
-        if (!this.allowWheelZoom) return;
+        // Always zoom with plain Scroll; Shift+Scroll is reserved for rotating active pieces
+        if (e.shiftKey && !this.allowWheelZoom) return;
         const factor = e.deltaY > 0 ? 0.9 : 1.1;
         this.targetZoom = THREE.MathUtils.clamp(this.targetZoom * factor, 0.55, 2.6);
       },
