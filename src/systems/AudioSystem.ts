@@ -129,6 +129,66 @@ export class AudioSystem {
     triggerBlast(0.7, 0.88, 0.072);
   }
 
+  public playShinkansenChime(): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+
+    // Gentle cozy Shinkansen departure chime (E5 - G#5 - B5 - E6)
+    const notes: [number, number][] = [
+      [659.25, 0.0],
+      [830.61, 0.14],
+      [987.77, 0.28],
+      [1318.51, 0.44],
+    ];
+    for (const [freq, offset] of notes) {
+      const t0 = this.ctx.currentTime + offset;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.exponentialRampToValueAtTime(0.07, t0 + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.58);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + 0.6);
+    }
+  }
+
+  public playSmokePoof(): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx) return;
+
+    const duration = 0.42;
+    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufferSize, 1.8);
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(1100, this.ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(220, this.ctx.currentTime + duration);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.24, this.ctx.currentTime + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start();
+    src.stop(this.ctx.currentTime + duration);
+  }
+
   private playTone(
     freqStart: number,
     freqEnd: number,

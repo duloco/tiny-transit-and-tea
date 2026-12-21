@@ -5,6 +5,9 @@ import {
   createMariaFumacaLocomotive,
   createTeaCarriage,
 } from './MariaFumacaModel';
+import { createShinkansenTrain } from './ShinkansenModel';
+
+export type TrainStyle = 'steam' | 'shinkansen';
 
 interface SteamPuff {
   mesh: THREE.Mesh;
@@ -26,6 +29,9 @@ interface TrailSample {
 export class TrainSystem {
   public readonly group = new THREE.Group();
   private readonly cars: THREE.Group[] = [];
+  private readonly steamCars: THREE.Group[] = [];
+  private readonly shinkansenCars: THREE.Group[] = [];
+  private trainStyle: TrainStyle = 'steam';
   private readonly carOffsets = [0, 0.66, 1.24];
   private readonly steamPuffs: SteamPuff[] = [];
   private chimneyAnchor: THREE.Object3D;
@@ -66,11 +72,18 @@ export class TrainSystem {
     this.chimneyAnchor = chimneyAnchor;
     const tender = createCoalTender();
     const carriage = createTeaCarriage(0x8e3b3a, 0xf3ead8);
+    const { leadCar, midCar, rearCar } = createShinkansenTrain();
 
-    this.cars.push(loco, tender, carriage);
-    for (const car of this.cars) {
-      car.visible = false;
-      this.group.add(car);
+    this.steamCars.push(loco, tender, carriage);
+    this.shinkansenCars.push(leadCar, midCar, rearCar);
+
+    for (let i = 0; i < 3; i++) {
+      const slot = new THREE.Group();
+      slot.visible = false;
+      this.shinkansenCars[i].visible = false;
+      slot.add(this.steamCars[i], this.shinkansenCars[i]);
+      this.cars.push(slot);
+      this.group.add(slot);
     }
 
     // Warm locomotive headlamp used inside tunnels during cinematic camera mode
@@ -134,8 +147,25 @@ export class TrainSystem {
     return this.paused;
   }
 
+  public getTrainStyle(): TrainStyle {
+    return this.trainStyle;
+  }
+
+  public setTrainStyle(style: TrainStyle): void {
+    this.trainStyle = style;
+    const isBullet = style === 'shinkansen';
+    for (let i = 0; i < this.cars.length; i++) {
+      this.steamCars[i].visible = !isBullet;
+      this.shinkansenCars[i].visible = isBullet;
+    }
+    this.whistleTimer = 0;
+    if (this.initialized) {
+      this.spawnNinjaSmokeBurst();
+    }
+  }
+
   public triggerWhistleSteam(): void {
-    if (!this.initialized) return;
+    if (!this.initialized || this.trainStyle === 'shinkansen') return;
     this.whistleTimer = 1.55;
     this.whistlePuffCooldown = 0;
     this.spawnPuff(1.6, true);
@@ -581,25 +611,27 @@ export class TrainSystem {
   }
 
   private updateSteam(dt: number, emitting: boolean, idleWisp = false): void {
-    if (this.whistleTimer > 0) {
-      this.whistleTimer = Math.max(0, this.whistleTimer - dt);
-      const inBlast =
-        this.whistleTimer > 1.03 || (this.whistleTimer < 0.85 && this.whistleTimer > 0.04);
-      if (inBlast) {
-        this.whistlePuffCooldown -= dt;
-        if (this.whistlePuffCooldown <= 0) {
-          this.whistlePuffCooldown = 0.085;
-          this.spawnPuff(1.65, true);
+    if (this.trainStyle === 'steam') {
+      if (this.whistleTimer > 0) {
+        this.whistleTimer = Math.max(0, this.whistleTimer - dt);
+        const inBlast =
+          this.whistleTimer > 1.03 || (this.whistleTimer < 0.85 && this.whistleTimer > 0.04);
+        if (inBlast) {
+          this.whistlePuffCooldown -= dt;
+          if (this.whistlePuffCooldown <= 0) {
+            this.whistlePuffCooldown = 0.085;
+            this.spawnPuff(1.65, true);
+          }
         }
       }
-    }
 
-    const interval = emitting ? 0.042 : idleWisp ? 0.45 : 0;
-    if (interval > 0) {
-      this.puffTimer += dt;
-      if (this.puffTimer >= interval) {
-        this.puffTimer = 0;
-        this.spawnPuff(emitting ? 1 : 0.6);
+      const interval = emitting ? 0.042 : idleWisp ? 0.45 : 0;
+      if (interval > 0) {
+        this.puffTimer += dt;
+        if (this.puffTimer >= interval) {
+          this.puffTimer = 0;
+          this.spawnPuff(emitting ? 1 : 0.6);
+        }
       }
     }
 
@@ -623,6 +655,53 @@ export class TrainSystem {
           ? 0.55 + (t / 0.52) * 1.65
           : Math.max(0.02, 2.2 * Math.pow(1 - (t - 0.52) / 0.48, 1.35))) * p.scaleMult;
       p.mesh.scale.setScalar(scale);
+    }
+  }
+
+  /**
+   * Dramatic cozy ninja smoke bomb ("POOF!") exploding across all 3 cars when swapping train models.
+   */
+  private spawnNinjaSmokeBurst(): void {
+    // Clear older trail puffs first so the whole pool is available for a thick instant burst
+    for (const p of this.steamPuffs) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+    const perCar = 12;
+    let idx = 0;
+    const carWorld = new THREE.Vector3();
+    for (const car of this.cars) {
+      if (!car.visible) continue;
+      car.getWorldPosition(carWorld);
+      this.group.worldToLocal(carWorld);
+      for (let k = 0; k < perCar && idx < this.steamPuffs.length; k++) {
+        const puff = this.steamPuffs[idx++];
+        const angle = (k / perCar) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+        const elev = (Math.random() - 0.15) * 0.85;
+        const speed = 0.55 + Math.random() * 0.65;
+        puff.active = true;
+        puff.age = 0;
+        puff.maxAge = 0.78 + Math.random() * 0.36;
+        puff.scaleMult = 2.15 + Math.random() * 1.15;
+        puff.mesh.position.set(
+          carWorld.x + (Math.random() - 0.5) * 0.22,
+          carWorld.y + 0.18 + (Math.random() - 0.5) * 0.12,
+          carWorld.z + (Math.random() - 0.5) * 0.26,
+        );
+        puff.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        puff.mesh.scale.setScalar(1.4 * puff.scaleMult);
+        puff.mesh.visible = true;
+        puff.vel.set(
+          Math.cos(angle) * speed,
+          0.32 + Math.max(0, elev) * 0.55,
+          Math.sin(angle) * speed,
+        );
+        puff.rotVel.set(
+          (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 1.4,
+          (Math.random() - 0.5) * 1.4,
+        );
+      }
     }
   }
 

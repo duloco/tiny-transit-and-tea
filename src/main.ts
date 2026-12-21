@@ -1216,12 +1216,38 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
 
 const trainToggle = document.getElementById('train-toggle');
 const whistleCordBtn = document.getElementById('whistle-cord-btn');
+const whistlePullTimes: number[] = [];
 whistleCordBtn?.addEventListener('click', () => {
   whistleCordBtn.classList.remove('pulling');
   void whistleCordBtn.offsetWidth;
   whistleCordBtn.classList.add('pulling');
-  audio.playChooChoo();
-  diorama.blowWhistle();
+
+  const now = performance.now();
+  whistlePullTimes.push(now);
+  while (whistlePullTimes.length > 0 && now - whistlePullTimes[0] > 3200) {
+    whistlePullTimes.shift();
+  }
+
+  if (whistlePullTimes.length >= 5) {
+    whistlePullTimes.length = 0;
+    const nextStyle = diorama.toggleTrainStyle();
+    audio.playSmokePoof();
+    if (nextStyle === 'shinkansen') {
+      audio.playShinkansenChime();
+      showToast('Easter Egg! Expresso Shinkansen ativado!');
+    } else {
+      audio.playChooChoo();
+      showToast('Maria Fumaça de volta aos trilhos!');
+    }
+    return;
+  }
+
+  if (diorama.getTrainStyle() === 'shinkansen') {
+    audio.playShinkansenChime();
+  } else {
+    audio.playChooChoo();
+    diorama.blowWhistle();
+  }
 });
 const moveTrainBtn = document.getElementById('move-train-btn');
 moveTrainBtn?.addEventListener('click', () => {

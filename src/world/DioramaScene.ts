@@ -1567,6 +1567,16 @@ export class DioramaScene {
     this.train.triggerWhistleSteam();
   }
 
+  public getTrainStyle() {
+    return this.train.getTrainStyle();
+  }
+
+  public toggleTrainStyle() {
+    const next = this.train.getTrainStyle() === 'steam' ? 'shinkansen' : 'steam';
+    this.train.setTrainStyle(next);
+    return next;
+  }
+
   public getTrainCinematicState() {
     return this.train.getCinematicState();
   }
