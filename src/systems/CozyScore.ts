@@ -11,6 +11,7 @@ export interface WorldStats {
     train_station: boolean;
   };
   isTwilight: boolean;
+  shinkansenActive?: boolean;
 }
 
 export interface PostcardDef {
@@ -70,6 +71,14 @@ export const POSTCARDS: PostcardDef[] = [
     message: 'Este vale virou a maquete ferroviária mais aconchegante da região!',
     hint: 'Alcance 60 pontos de Encanto do Vale.',
     check: (_s, score) => score >= 60,
+  },
+  {
+    id: 'shinkansen_legend',
+    title: 'A Lenda do Vale',
+    sender: 'Inspetor Ren',
+    message: 'Você descobriu o Expresso Shinkansen escondido! Silencioso, veloz e cheio de charme.',
+    hint: 'Dizem que puxar a corda do apito cinco vezes desperta um segredo nos trilhos...',
+    check: (s) => Boolean(s.shinkansenActive),
   },
 ];
 

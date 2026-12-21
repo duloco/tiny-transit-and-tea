@@ -232,6 +232,7 @@ const postcardsBtn = document.getElementById('postcards-btn');
 const postcardsCountEl = document.getElementById('postcards-count');
 const postcardModal = document.getElementById('postcard-modal');
 const postcardList = document.getElementById('postcard-list');
+const helpModal = document.getElementById('help-modal');
 const toastEl = document.getElementById('cozy-toast');
 const hudEl = document.querySelector<HTMLElement>('.hud');
 const photoBarEl = document.getElementById('photo-bar');
@@ -291,7 +292,7 @@ function syncTrainPauseUI(paused: boolean): void {
   }
 }
 
-function setTrainSpeed(mult: number): void {
+function setTrainSpeed(mult: number, save = true): void {
   trainSpeedMult = mult;
   diorama.setTrainSpeedMultiplier(mult);
   document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
@@ -299,6 +300,9 @@ function setTrainSpeed(mult: number): void {
   });
   if (cineSpeedBtn) {
     cineSpeedBtn.textContent = `${mult}x`;
+  }
+  if (save) {
+    refreshProgressAndSave();
   }
 }
 
@@ -374,8 +378,76 @@ function renderPostcardModal(): void {
   }).join('');
 }
 
+function buildSavePayload() {
+  return {
+    version: 1 as const,
+    snapshot: diorama.getSnapshot(),
+    unlockedPostcards: cozy.getUnlockedIds(),
+    timePreset: atmosphere.getPreset(),
+    rainEnabled: rainToggle?.classList.contains('active') ?? false,
+    snowEnabled: snowActive,
+    trainSpeedMult,
+    muted: audio.isMuted(),
+    audioChannels: audio.getChannels(),
+    trainStyle: diorama.getTrainStyle(),
+  };
+}
+
+function syncAudioUI(): void {
+  const muted = audio.isMuted();
+  const channels = audio.getChannels();
+  if (soundToggle) {
+    soundToggle.textContent = muted ? 'Som: Off ▾' : 'Som: On ▾';
+    soundToggle.classList.toggle('active', !muted);
+  }
+  document.querySelectorAll<HTMLButtonElement>('[data-audio]').forEach((btn) => {
+    const key = btn.dataset.audio;
+    if (key === 'master') {
+      btn.classList.toggle('active', !muted);
+    } else if (key === 'train' || key === 'whistle' || key === 'sfx' || key === 'rain') {
+      btn.classList.toggle('active', !muted && channels[key]);
+    }
+  });
+}
+
+function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
+  if (!data) return;
+  diorama.loadSnapshot(data.snapshot);
+  cozy.setUnlockedIds(data.unlockedPostcards ?? []);
+  const preset = data.timePreset ?? 'morning';
+  atmosphere.setPreset(preset);
+  document.querySelectorAll('[data-time]').forEach((b) => {
+    b.classList.toggle('active', (b as HTMLElement).dataset.time === preset);
+  });
+  if (typeof data.muted === 'boolean') {
+    audio.setMuted(data.muted);
+  }
+  if (data.audioChannels) {
+    audio.setChannels(data.audioChannels);
+  }
+  syncAudioUI();
+  const wantRain = Boolean(data.rainEnabled);
+  const wantSnow = Boolean(data.snowEnabled) && !wantRain;
+  atmosphere.setRain(wantRain);
+  rainToggle?.classList.toggle('active', wantRain);
+  audio.setRainEnabled(wantRain);
+  snowActive = wantSnow;
+  atmosphere.setSnow(wantSnow);
+  snowToggle?.classList.toggle('active', wantSnow);
+
+  if (typeof data.trainSpeedMult === 'number' && data.trainSpeedMult > 0) {
+    setTrainSpeed(data.trainSpeedMult, false);
+  }
+  if (data.trainStyle === 'shinkansen' || data.trainStyle === 'steam') {
+    diorama.setTrainStyle(data.trainStyle, true);
+  }
+}
+
 function refreshProgressAndSave(shouldSave = true): void {
-  const stats = diorama.getWorldStats(atmosphere.getPreset() === 'twilight');
+  const stats = {
+    ...diorama.getWorldStats(atmosphere.getPreset() === 'twilight'),
+    shinkansenActive: diorama.getTrainStyle() === 'shinkansen',
+  };
   const newlyUnlocked = cozy.evaluate(stats);
 
   if (scoreEl) scoreEl.textContent = `✦ ${cozy.getScore()}`;
@@ -387,12 +459,7 @@ function refreshProgressAndSave(shouldSave = true): void {
     renderPostcardModal();
   }
   if (shouldSave) {
-    saveSystem.save({
-      version: 1,
-      snapshot: diorama.getSnapshot(),
-      unlockedPostcards: cozy.getUnlockedIds(),
-      timePreset: atmosphere.getPreset(),
-    });
+    saveSystem.save(buildSavePayload());
   }
 }
 
@@ -913,6 +980,7 @@ rainToggle?.addEventListener('click', () => {
     atmosphere.setSnow(false);
     snowToggle?.classList.remove('active');
   }
+  refreshProgressAndSave();
 });
 
 snowToggle?.addEventListener('click', () => {
@@ -924,14 +992,31 @@ snowToggle?.addEventListener('click', () => {
     atmosphere.setRain(false);
     rainToggle.classList.remove('active');
   }
+  refreshProgressAndSave();
 });
 
 const soundToggle = document.getElementById('sound-toggle');
+const soundSubmenu = document.getElementById('sound-submenu');
 soundToggle?.addEventListener('click', () => {
-  const muted = !audio.isMuted();
-  audio.setMuted(muted);
-  soundToggle.textContent = muted ? 'Som: Off' : 'Som: On';
-  soundToggle.classList.toggle('active', !muted);
+  const isHidden = soundSubmenu?.classList.toggle('hidden') ?? true;
+  soundToggle.setAttribute('aria-expanded', String(!isHidden));
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-audio]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const key = btn.dataset.audio;
+    if (key === 'master') {
+      audio.setMuted(!audio.isMuted());
+    } else if (key === 'train' || key === 'whistle' || key === 'sfx' || key === 'rain') {
+      const current = audio.getChannels()[key];
+      if (audio.isMuted() && !current) {
+        audio.setMuted(false);
+      }
+      audio.setChannel(key, !current);
+    }
+    syncAudioUI();
+    refreshProgressAndSave();
+  });
 });
 
 postcardsBtn?.addEventListener('click', () => {
@@ -947,13 +1032,20 @@ postcardModal?.addEventListener('click', (e) => {
   if (e.target === postcardModal) postcardModal.classList.add('hidden');
 });
 
+document.getElementById('help-btn')?.addEventListener('click', () => {
+  helpModal?.classList.remove('hidden');
+});
+
+document.getElementById('close-help')?.addEventListener('click', () => {
+  helpModal?.classList.add('hidden');
+});
+
+helpModal?.addEventListener('click', (e) => {
+  if (e.target === helpModal) helpModal.classList.add('hidden');
+});
+
 document.getElementById('export-btn')?.addEventListener('click', () => {
-  saveSystem.exportFile({
-    version: 1,
-    snapshot: diorama.getSnapshot(),
-    unlockedPostcards: cozy.getUnlockedIds(),
-    timePreset: atmosphere.getPreset(),
-  });
+  saveSystem.exportFile(buildSavePayload());
   showToast('Maquete exportada em .json!');
 });
 
@@ -966,12 +1058,7 @@ importInput?.addEventListener('change', async () => {
   if (!file) return;
   try {
     const data = await saveSystem.importFile(file);
-    diorama.loadSnapshot(data.snapshot);
-    cozy.setUnlockedIds(data.unlockedPostcards ?? []);
-    atmosphere.setPreset(data.timePreset ?? 'morning');
-    document.querySelectorAll('[data-time]').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.time === data.timePreset);
-    });
+    applySavedSettings(data);
     refreshProgressAndSave();
     showToast('Maquete importada!');
   } catch {
@@ -1239,6 +1326,7 @@ whistleCordBtn?.addEventListener('click', () => {
       audio.playChooChoo();
       showToast('Maria Fumaça de volta aos trilhos!');
     }
+    refreshProgressAndSave();
     return;
   }
 
@@ -1357,6 +1445,8 @@ window.addEventListener('keydown', (e) => {
       setCineMode(false);
     } else if (photoMode) {
       setPhotoMode(false);
+    } else if (helpModal && !helpModal.classList.contains('hidden')) {
+      helpModal.classList.add('hidden');
     } else if (postcardModal && !postcardModal.classList.contains('hidden')) {
       postcardModal.classList.add('hidden');
     } else if (openCategory) {
@@ -1370,14 +1460,7 @@ window.addEventListener('keydown', (e) => {
 // Auto-load saved diorama on startup
 const saved = saveSystem.load();
 if (saved) {
-  diorama.loadSnapshot(saved.snapshot);
-  cozy.setUnlockedIds(saved.unlockedPostcards ?? []);
-  if (saved.timePreset) {
-    atmosphere.setPreset(saved.timePreset);
-    document.querySelectorAll('[data-time]').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.time === saved.timePreset);
-    });
-  }
+  applySavedSettings(saved);
 }
 refreshProgressAndSave(false);
 renderPostcardModal();
@@ -1406,6 +1489,12 @@ renderer.setAnimationLoop(() => {
   }
   atmosphere.update(dt);
   diorama.update(dt, elapsed, atmosphere.getLanternStrength());
+  audio.updateTrainAmbience(
+    dt,
+    diorama.getTrainSpeedRatio(),
+    diorama.getTrainStyle(),
+    diorama.getTrainCinematicState().inTunnel,
+  );
 
   if (cineMode) {
     const state = diorama.getTrainCinematicState();

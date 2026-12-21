@@ -1,11 +1,19 @@
 import type { WorldSnapshot } from '../world/DioramaScene';
+import type { TrainStyle } from '../world/TrainSystem';
 import type { TimePreset } from './Atmosphere';
+import type { AudioChannelState } from './AudioSystem';
 
 export interface SavePayload {
   version: 1;
   snapshot: WorldSnapshot;
   unlockedPostcards: string[];
   timePreset: TimePreset;
+  rainEnabled?: boolean;
+  snowEnabled?: boolean;
+  trainSpeedMult?: number;
+  muted?: boolean;
+  audioChannels?: AudioChannelState;
+  trainStyle?: TrainStyle;
 }
 
 const STORAGE_KEY = 'tiny-transit-and-tea-save-v1';

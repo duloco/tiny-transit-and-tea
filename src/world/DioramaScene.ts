@@ -1571,6 +1571,14 @@ export class DioramaScene {
     return this.train.getTrainStyle();
   }
 
+  public getTrainSpeedRatio(): number {
+    return this.train.getSpeedRatio();
+  }
+
+  public setTrainStyle(style: 'steam' | 'shinkansen', silent = false): void {
+    this.train.setTrainStyle(style, silent);
+  }
+
   public toggleTrainStyle() {
     const next = this.train.getTrainStyle() === 'steam' ? 'shinkansen' : 'steam';
     this.train.setTrainStyle(next);

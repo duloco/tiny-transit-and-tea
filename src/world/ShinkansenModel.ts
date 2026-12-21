@@ -18,7 +18,7 @@ const PALETTE = {
 
 export interface ShinkansenResult {
   leadCar: THREE.Group;
-  midCar: THREE.Group;
+  midCars: THREE.Group[];
   rearCar: THREE.Group;
 }
 
@@ -675,34 +675,49 @@ export function createShinkansenTrain(): ShinkansenResult {
   addBogie(leadCar, -0.19, mats);
   addBellows(leadCar, -0.33, mats);
 
-  // ========== 2. MIDDLE PASSENGER CAR (with Detailed Roof Pantograph) ==========
-  const midCar = new THREE.Group();
+  // ========== 2. MIDDLE PASSENGER CARS (4 cars: pantograph on cars 2 & 5 like real N700S) ==========
+  const buildMidCar = (withPantograph: boolean): THREE.Group => {
+    const midCar = new THREE.Group();
 
-  const midLen = 0.52;
-  const midGeo = buildSeamlessCarBody(-midLen * 0.5, midLen * 0.5, halfW, bottomY, topY);
-  const midBody = new THREE.Mesh(midGeo, mats.cream);
-  midBody.castShadow = true;
-  midBody.receiveShadow = true;
-  midCar.add(midBody);
+    const midLen = 0.52;
+    const midGeo = buildSeamlessCarBody(-midLen * 0.5, midLen * 0.5, halfW, bottomY, topY);
+    const midBody = new THREE.Mesh(midGeo, mats.cream);
+    midBody.castShadow = true;
+    midBody.receiveShadow = true;
+    midCar.add(midBody);
 
-  const midChassis = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.036, 0.48), mats.charcoal);
-  midChassis.position.set(0, 0.056, 0);
-  midCar.add(midChassis);
+    const midChassis = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.036, 0.48), mats.charcoal);
+    midChassis.position.set(0, 0.056, 0);
+    midCar.add(midChassis);
 
-  addSideStripes(midCar, -midLen * 0.5, midLen * 0.5, halfW, mats);
-  addSideDoor(midCar, 0.18, halfW, mats);
-  addSideWindows(midCar, [0.075, -0.02, -0.115, -0.205], halfW, 0.212, mats, 0.06, 0.062);
+    addSideStripes(midCar, -midLen * 0.5, midLen * 0.5, halfW, mats);
+    addSideDoor(midCar, 0.18, halfW, mats);
+    addSideWindows(midCar, [0.075, -0.02, -0.115, -0.205], halfW, 0.212, mats, 0.06, 0.062);
 
-  // Roof fairing + hero pantograph
-  const midRoofPod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.016, 0.22), mats.creamShade);
-  midRoofPod.position.set(0, 0.316, -0.11);
-  midCar.add(midRoofPod);
-  addPantograph(midCar, 0.11, mats);
+    const midRoofPod = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.016, 0.22), mats.creamShade);
+    if (withPantograph) {
+      midRoofPod.position.set(0, 0.316, -0.11);
+      midCar.add(midRoofPod);
+      addPantograph(midCar, 0.11, mats);
+    } else {
+      midRoofPod.scale.set(1, 1, 1.55);
+      midRoofPod.position.set(0, 0.316, 0);
+      midCar.add(midRoofPod);
+    }
 
-  addBogie(midCar, 0.155, mats);
-  addBogie(midCar, -0.155, mats);
-  addBellows(midCar, midLen * 0.5 + 0.016, mats);
-  addBellows(midCar, -midLen * 0.5 - 0.016, mats);
+    addBogie(midCar, 0.155, mats);
+    addBogie(midCar, -0.155, mats);
+    addBellows(midCar, midLen * 0.5 + 0.016, mats);
+    addBellows(midCar, -midLen * 0.5 - 0.016, mats);
+    return midCar;
+  };
+
+  const midCars = [
+    buildMidCar(true),
+    buildMidCar(false),
+    buildMidCar(false),
+    buildMidCar(true),
+  ];
 
   // ========== 3. REAR TAIL CAR (Seamless cabin + N700S aerodynamic tail) ==========
   const rearCar = new THREE.Group();
@@ -740,5 +755,5 @@ export function createShinkansenTrain(): ShinkansenResult {
   addBogie(rearCar, -0.1, mats);
   addBellows(rearCar, 0.275, mats);
 
-  return { leadCar, midCar, rearCar };
+  return { leadCar, midCars, rearCar };
 }

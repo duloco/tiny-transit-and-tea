@@ -29,10 +29,11 @@ interface TrailSample {
 export class TrainSystem {
   public readonly group = new THREE.Group();
   private readonly cars: THREE.Group[] = [];
-  private readonly steamCars: THREE.Group[] = [];
+  private readonly steamCars: (THREE.Group | null)[] = [];
   private readonly shinkansenCars: THREE.Group[] = [];
   private trainStyle: TrainStyle = 'steam';
-  private readonly carOffsets = [0, 0.66, 1.24];
+  private readonly steamOffsets = [0, 0.66, 1.24];
+  private readonly shinkansenOffsets = [0, 0.62, 1.2, 1.78, 2.36, 2.94];
   private readonly steamPuffs: SteamPuff[] = [];
   private chimneyAnchor: THREE.Object3D;
   private readonly headlamp: THREE.PointLight;
@@ -72,16 +73,20 @@ export class TrainSystem {
     this.chimneyAnchor = chimneyAnchor;
     const tender = createCoalTender();
     const carriage = createTeaCarriage(0x8e3b3a, 0xf3ead8);
-    const { leadCar, midCar, rearCar } = createShinkansenTrain();
+    const { leadCar, midCars, rearCar } = createShinkansenTrain();
 
-    this.steamCars.push(loco, tender, carriage);
-    this.shinkansenCars.push(leadCar, midCar, rearCar);
+    this.steamCars.push(loco, tender, carriage, null, null, null);
+    this.shinkansenCars.push(leadCar, ...midCars, rearCar);
 
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < this.shinkansenCars.length; i++) {
       const slot = new THREE.Group();
       slot.visible = false;
       this.shinkansenCars[i].visible = false;
-      slot.add(this.steamCars[i], this.shinkansenCars[i]);
+      const steamPart = this.steamCars[i];
+      if (steamPart) {
+        slot.add(steamPart);
+      }
+      slot.add(this.shinkansenCars[i]);
       this.cars.push(slot);
       this.group.add(slot);
     }
@@ -151,15 +156,24 @@ export class TrainSystem {
     return this.trainStyle;
   }
 
-  public setTrainStyle(style: TrainStyle): void {
+  public getSpeedRatio(): number {
+    if (!this.initialized || !this.cars[0].visible || this.stationStopTimer > 0) return 0;
+    return this.currentSpeed / 1.75; // 1.0 = default 2x cruising speed
+  }
+
+  public setTrainStyle(style: TrainStyle, silent = false): void {
     this.trainStyle = style;
     const isBullet = style === 'shinkansen';
     for (let i = 0; i < this.cars.length; i++) {
-      this.steamCars[i].visible = !isBullet;
+      const steamPart = this.steamCars[i];
+      if (steamPart) steamPart.visible = !isBullet;
       this.shinkansenCars[i].visible = isBullet;
+      if (this.initialized) {
+        this.cars[i].visible = isBullet || steamPart !== null;
+      }
     }
     this.whistleTimer = 0;
-    if (this.initialized) {
+    if (!silent && this.initialized) {
       this.spawnNinjaSmokeBurst();
     }
   }
@@ -401,8 +415,14 @@ export class TrainSystem {
       this.cineForward.copy(locoTan);
       this.placeCar(this.cars[0], locoPos, locoTan);
 
+      const offsets = this.trainStyle === 'shinkansen' ? this.shinkansenOffsets : this.steamOffsets;
       for (let i = 1; i < this.cars.length; i++) {
-        const sample = this.sampleTrail(this.totalDist - this.carOffsets[i]);
+        if (i >= offsets.length) {
+          this.cars[i].visible = false;
+          continue;
+        }
+        this.cars[i].visible = true;
+        const sample = this.sampleTrail(this.totalDist - offsets[i]);
         this.placeCar(this.cars[i], sample.pos, sample.forward);
       }
 
@@ -523,8 +543,13 @@ export class TrainSystem {
     for (const car of this.cars) car.visible = true;
     this.initialized = true;
     this.placeCar(this.cars[0], pos, tan);
+    const offsets = this.trainStyle === 'shinkansen' ? this.shinkansenOffsets : this.steamOffsets;
     for (let i = 1; i < this.cars.length; i++) {
-      const sample = this.sampleTrail(this.totalDist - this.carOffsets[i]);
+      if (i >= offsets.length) {
+        this.cars[i].visible = false;
+        continue;
+      }
+      const sample = this.sampleTrail(this.totalDist - offsets[i]);
       this.placeCar(this.cars[i], sample.pos, sample.forward);
     }
     return true;
@@ -572,7 +597,7 @@ export class TrainSystem {
     const forward = curve.getTangentAt(u).normalize();
     this.trail.push({ pos, forward, cumDist: this.totalDist });
 
-    while (this.trail.length > 100) {
+    while (this.trail.length > 180) {
       this.trail.shift();
     }
   }
@@ -667,7 +692,8 @@ export class TrainSystem {
       p.active = false;
       p.mesh.visible = false;
     }
-    const perCar = 12;
+    const visibleCount = this.cars.filter((c) => c.visible).length || 3;
+    const perCar = Math.max(6, Math.floor(this.steamPuffs.length / visibleCount));
     let idx = 0;
     const carWorld = new THREE.Vector3();
     for (const car of this.cars) {
