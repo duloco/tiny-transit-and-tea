@@ -60,11 +60,12 @@ canvas:active {
 }
 
 .hud-bottom {
+  position: relative;
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .pill {
@@ -244,15 +245,21 @@ canvas:active {
 }
 
 .hint-pill {
-  font-size: 0.78rem;
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 0.74rem;
   color: var(--text-muted);
-  padding: 8px 14px;
+  padding: 6px 14px;
+  white-space: nowrap;
+  z-index: 15;
 }
 
 .dock-stack {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
 }
 
@@ -287,8 +294,82 @@ canvas:active {
 }
 
 .icon-rail {
-  align-items: center;
+  align-items: stretch;
   padding: 8px 7px;
+  transition: width 0.2s ease, padding 0.2s ease;
+}
+
+.icon-rail .score-badge {
+  align-self: center;
+}
+
+.icon-rail .icon-btn {
+  width: auto;
+  min-width: 32px;
+  justify-content: flex-start;
+  padding: 0 7px;
+  gap: 0;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, gap 0.18s ease, padding 0.18s ease, transform 0.12s ease;
+}
+
+.icon-rail .icon-btn svg {
+  flex-shrink: 0;
+}
+
+.rail-label {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  font-size: 0.76rem;
+  font-weight: 600;
+  pointer-events: none;
+  transition: max-width 0.22s ease, opacity 0.16s ease;
+}
+
+.icon-rail .mini-badge {
+  bottom: 0;
+  left: 17px;
+  right: auto;
+}
+
+.key-badge {
+  position: absolute;
+  bottom: 1px;
+  left: 19px;
+  font-size: 0.56rem;
+  font-weight: 800;
+  background: var(--text-main);
+  color: #fffaf3;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 4px;
+  line-height: 12px;
+  text-align: center;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .icon-rail:hover {
+    padding: 8px 10px;
+  }
+
+  .icon-rail:hover .icon-btn {
+    gap: 8px;
+    padding: 0 8px;
+  }
+
+  .icon-rail:hover .rail-label {
+    max-width: 150px;
+    opacity: 1;
+  }
+
+  .icon-rail:hover .key-badge {
+    opacity: 0;
+  }
 }
 
 .divider-h {
@@ -435,7 +516,8 @@ canvas:active {
 
 .hud.cine-active .icon-rail,
 .hud.cine-active .hud-right-col,
-.hud.cine-active .hud-bottom {
+.hud.cine-active .hud-bottom,
+.hud.cine-active .hint-pill {
   display: none;
 }
 

@@ -90,6 +90,8 @@ let cineInitialized = false;
 let cineFxEnabled = true;
 let cineUiHidden = false;
 let trainPaused = false;
+const SPEED_STEPS = [0.5, 1, 2, 3] as const;
+let trainSpeedMult = 2;
 
 const CozyFilmShader = {
   uniforms: {
@@ -235,6 +237,7 @@ const hudEl = document.querySelector<HTMLElement>('.hud');
 const photoBarEl = document.getElementById('photo-bar');
 const cineBarEl = document.getElementById('cine-bar');
 const cineBrakeBtn = document.getElementById('cine-brake-btn');
+const cineSpeedBtn = document.getElementById('cine-speed-btn');
 const cineFpvBtn = document.getElementById('cine-fpv-btn');
 const cineFxBtn = document.getElementById('cine-fx-btn');
 const cineHideUiBtn = document.getElementById('cine-hide-ui-btn');
@@ -285,6 +288,17 @@ function syncTrainPauseUI(paused: boolean): void {
   if (cineBrakeBtn) {
     cineBrakeBtn.textContent = paused ? 'Continuar' : 'Frear';
     cineBrakeBtn.classList.toggle('active', paused);
+  }
+}
+
+function setTrainSpeed(mult: number): void {
+  trainSpeedMult = mult;
+  diorama.setTrainSpeedMultiplier(mult);
+  document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.speed) === mult);
+  });
+  if (cineSpeedBtn) {
+    cineSpeedBtn.textContent = `${mult}x`;
   }
 }
 
@@ -1002,6 +1016,20 @@ cineFxBtn?.addEventListener('click', () => {
 
 cineBrakeBtn?.addEventListener('click', () => {
   syncTrainPauseUI(diorama.toggleTrainPause());
+});
+
+cineSpeedBtn?.addEventListener('click', () => {
+  const idx = SPEED_STEPS.indexOf(trainSpeedMult as (typeof SPEED_STEPS)[number]);
+  const next = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length];
+  setTrainSpeed(next);
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mult = Number(btn.dataset.speed);
+    if (!Number.isFinite(mult) || mult <= 0) return;
+    setTrainSpeed(mult);
+  });
 });
 
 cineHideUiBtn?.addEventListener('click', () => {

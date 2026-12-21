@@ -49,6 +49,8 @@ export class TrainSystem {
   private totalDist = 0;
 
   private paused = false;
+  private readonly baseSpeed = 0.875; // 1x speed (2x = 1.75, the original default)
+  private speedMultiplier = 2;
   private speed = 1.75;
   private currentSpeed = 1.75;
   private puffTimer = 0;
@@ -115,6 +117,11 @@ export class TrainSystem {
 
   public setPaused(paused: boolean): void {
     this.paused = paused;
+  }
+
+  public setSpeedMultiplier(mult: number): void {
+    this.speedMultiplier = mult;
+    this.speed = this.baseSpeed * this.speedMultiplier;
   }
 
   public relocateNodeLevel(gx: number, gz: number, oldLevel: number, newLevel: number): void {

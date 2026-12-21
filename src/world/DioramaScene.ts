@@ -1559,6 +1559,10 @@ export class DioramaScene {
     return next;
   }
 
+  public setTrainSpeedMultiplier(mult: number): void {
+    this.train.setSpeedMultiplier(mult);
+  }
+
   public blowWhistle(): void {
     this.train.triggerWhistleSteam();
   }

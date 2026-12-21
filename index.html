@@ -41,52 +41,65 @@
           </div>
 
           <div class="pill vertical-pill icon-rail" role="group" aria-label="Postais e Maquete">
-            <span class="score-badge" id="cozy-score" title="Encanto do Vale">✦ 0</span>
-            <button class="icon-btn" id="postcards-btn" title="Cartões-Postais">
+            <span class="score-badge" id="cozy-score" aria-label="Encanto do Vale">✦ 0</span>
+            <button class="icon-btn" id="postcards-btn" aria-label="Cartões-Postais">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 8l9 5 9-5"/></svg>
               <span class="mini-badge" id="postcards-count">0/6</span>
+              <span class="rail-label">Postais</span>
             </button>
             <div class="divider-h"></div>
-            <button class="icon-btn" id="undo-btn" title="Desfazer (Ctrl+Z)">
+            <button class="icon-btn" id="undo-btn" aria-label="Desfazer (Ctrl+Z)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+              <span class="rail-label">Desfazer (Ctrl+Z)</span>
             </button>
-            <button class="icon-btn" id="redo-btn" title="Refazer (Ctrl+Y)">
+            <button class="icon-btn" id="redo-btn" aria-label="Refazer (Ctrl+Y)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+              <span class="rail-label">Refazer (Ctrl+Y)</span>
             </button>
             <div class="divider-h"></div>
-            <button class="icon-btn" id="export-btn" title="Exportar maquete (.json)">
+            <button class="icon-btn" id="export-btn" aria-label="Exportar maquete (.json)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/></svg>
+              <span class="rail-label">Exportar (.json)</span>
             </button>
-            <button class="icon-btn" id="import-btn" title="Importar maquete (.json)">
+            <button class="icon-btn" id="import-btn" aria-label="Importar maquete (.json)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 20h14"/></svg>
+              <span class="rail-label">Importar (.json)</span>
             </button>
-            <button class="icon-btn" id="reset-btn" title="Reiniciar mapa padrão">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+            <button class="icon-btn" id="reset-btn" aria-label="Reiniciar mapa padrão">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14.5 14.5l6 6"/><path d="M20.5 14.5l-6 6"/></svg>
+              <span class="rail-label">Reiniciar mapa</span>
             </button>
-            <button class="icon-btn" id="photo-btn" title="Modo Foto (F)">
+            <button class="icon-btn" id="photo-btn" aria-label="Modo Foto (F)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
+              <span class="rail-label">Modo Foto (F)</span>
             </button>
-            <button class="icon-btn" id="cine-btn" title="Câmera Cinemática do Trem (V)">
+            <button class="icon-btn" id="cine-btn" aria-label="Câmera Cinemática do Trem (V)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/><circle cx="8" cy="11" r="1.5"/></svg>
+              <span class="rail-label">Cinemática (V)</span>
             </button>
             <input type="file" id="import-file" accept=".json" class="hidden" />
           </div>
         </div>
 
         <div class="hud-right-col">
-          <div class="mobile-quick-row">
-            <button class="icon-btn" id="cam-rot-left" title="Girar Câmera (Q)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-            </button>
-            <button class="icon-btn" id="cam-rot-right" title="Girar Câmera (E)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-            </button>
+          <div class="mobile-quick-row mobile-only">
             <button class="icon-btn mobile-only" id="env-drawer-btn" title="Clima, Som e Raio-X" aria-expanded="false">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
             </button>
           </div>
 
           <div class="pill vertical-pill" id="env-panel" role="group" aria-label="Horário, Clima e Áudio">
+          <div class="level-row" role="group" aria-label="Girar Câmera">
+            <button class="icon-btn" id="cam-rot-left" title="Girar câmera para a esquerda (Q)" aria-label="Girar câmera para a esquerda (Q)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/><circle cx="12" cy="13.5" r="2.8"/></svg>
+              <span class="key-badge">Q</span>
+            </button>
+            <button class="icon-btn" id="cam-rot-right" title="Girar câmera para a direita (E)" aria-label="Girar câmera para a direita (E)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z"/><circle cx="12" cy="13.5" r="2.8"/></svg>
+              <span class="key-badge">E</span>
+            </button>
+          </div>
+          <div class="divider-h"></div>
           <button class="chip active" data-time="morning">Manhã</button>
           <button class="chip" data-time="autumn">Outono</button>
           <button class="chip" data-time="twilight">Crepúsculo</button>
@@ -95,6 +108,12 @@
           <button class="chip" id="snow-toggle">Neve</button>
           <button class="chip active" id="sound-toggle">Som: On</button>
           <button class="chip active" id="train-toggle">Trem: On</button>
+          <div class="level-row" role="group" aria-label="Velocidade do Trem">
+            <button class="chip mini-chip" data-speed="0.5">0.5x</button>
+            <button class="chip mini-chip" data-speed="1">1x</button>
+            <button class="chip mini-chip active" data-speed="2">2x</button>
+            <button class="chip mini-chip" data-speed="3">3x</button>
+          </div>
           <button class="chip" id="move-train-btn" title="Clique em um trilho para reposicionar o trem (ou dê duplo clique no modo Inspecionar)">Mover Trem</button>
           <div class="divider-h"></div>
           <button class="chip" id="xray-toggle" title="Visualização Raio-X (X)">Raio-X</button>
@@ -112,7 +131,12 @@
         </div>
       </header>
 
+      <div class="pill hint-pill" id="status-hint">
+        WASD/Arrastar: Mover · Scroll: Zoom · Q/E: Girar 90°
+      </div>
+
       <footer class="hud-bottom">
+
         <div class="dock-stack">
           <button class="pill rotate-fab hidden" id="rotate-piece-btn" title="Girar peça (R / Scroll)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
@@ -231,10 +255,6 @@
             </button>
           </div>
         </div>
-
-        <div class="pill hint-pill" id="status-hint">
-          WASD/Arrastar: Mover · Scroll: Zoom · Q/E: Girar 90°
-        </div>
       </footer>
     </div>
 
@@ -248,6 +268,7 @@
     <div class="photo-bar hidden" id="cine-bar">
       <div class="pill">
         <button class="chip" id="cine-brake-btn" title="Frear ou continuar o trem (Espaço)">Frear</button>
+        <button class="chip" id="cine-speed-btn" title="Alterar velocidade do trem">2x</button>
         <button class="chip" id="cine-side-btn" title="Trocar lado (Q/E ou ←/→)">⇄ Lado</button>
         <button class="chip" id="cine-fpv-btn" title="Alternar 1ª pessoa">1ª Pessoa</button>
         <button class="chip active" id="cine-fx-btn" title="Ativar/desativar Depth of Field, brilho e vinheta">Efeitos</button>
