@@ -66,6 +66,9 @@
             <button class="icon-btn" id="photo-btn" title="Modo Foto (F)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
             </button>
+            <button class="icon-btn" id="cine-btn" title="Câmera Cinemática do Trem (V)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/><circle cx="8" cy="11" r="1.5"/></svg>
+            </button>
             <input type="file" id="import-file" accept=".json" class="hidden" />
           </div>
         </div>
@@ -241,6 +244,21 @@
         <button class="chip" id="exit-photo-btn">Sair (F / Esc)</button>
       </div>
     </div>
+
+    <div class="photo-bar hidden" id="cine-bar">
+      <div class="pill">
+        <button class="chip" id="cine-brake-btn" title="Frear ou continuar o trem (Espaço)">Frear</button>
+        <button class="chip" id="cine-side-btn" title="Trocar lado (Q/E ou ←/→)">⇄ Lado</button>
+        <button class="chip" id="cine-fpv-btn" title="Alternar 1ª pessoa">1ª Pessoa</button>
+        <button class="chip active" id="cine-fx-btn" title="Ativar/desativar Depth of Field, brilho e vinheta">Efeitos</button>
+        <button class="chip" id="cine-hide-ui-btn" title="Esconder interface (H)">Ocultar UI</button>
+        <button class="chip active" id="exit-cine-btn">Sair (V / Esc)</button>
+      </div>
+    </div>
+
+    <button class="pill icon-btn cine-show-ui-btn hidden" id="cine-show-ui-btn" title="Mostrar interface (H)" aria-label="Mostrar interface">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+    </button>
 
     <div class="toast hidden" id="cozy-toast"></div>
 

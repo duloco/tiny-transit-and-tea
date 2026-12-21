@@ -1563,6 +1563,25 @@ export class DioramaScene {
     this.train.triggerWhistleSteam();
   }
 
+  public getTrainCinematicState() {
+    return this.train.getCinematicState();
+  }
+
+  public getGroundHeightAt(x: number, z: number): number {
+    const gx = Math.floor((x + HALF) / TILE_SIZE);
+    const gz = Math.floor((z + HALF) / TILE_SIZE);
+    const tile = this.tiles[gx]?.[gz];
+    if (!tile) {
+      return 0.2;
+    }
+    const base = tile.rampDir ? Math.max(tile.topY, tile.rampHighY) : tile.topY;
+    return tile.kind === 'summit' ? base + 0.32 : base;
+  }
+
+  public setTrainHeadlamp(enabled: boolean): void {
+    this.train.setHeadlampEnabled(enabled);
+  }
+
   public moveTrainToTile(tile: TileData): boolean {
     const activeLvl = this.tunnelXRayEnabled ? this.xrayLevel : this.getSurfaceLevel(tile);
     let node = this.tracks.getNodeAt(tile.gx, tile.gz, activeLvl);
@@ -1590,13 +1609,7 @@ export class DioramaScene {
       const nb = this.tiles[gx + d.dx]?.[gz + d.dz];
       if (!nb || this.getSurfaceLevel(nb) !== level) continue;
       const prop = nb.prop;
-      if (
-        !prop ||
-        (prop.type !== 'tea_house' &&
-          prop.type !== 'bakery' &&
-          prop.type !== 'observatory' &&
-          prop.type !== 'train_station')
-      ) {
+      if (!prop || prop.type !== 'train_station') {
         continue;
       }
       // Only stop when the train is in front of the station's platform (+Z local axis)

@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './style.css';
 import { IsoCamera } from './core/IsoCamera';
 import { Atmosphere, type TimePreset } from './systems/Atmosphere';
@@ -57,6 +63,105 @@ container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const isoCamera = new IsoCamera(window.innerWidth / window.innerHeight, renderer.domElement);
+const cineCamera = new THREE.PerspectiveCamera(
+  48,
+  window.innerWidth / window.innerHeight,
+  0.08,
+  120,
+);
+const cinePos = new THREE.Vector3();
+const cineLook = new THREE.Vector3();
+const cineDesiredPos = new THREE.Vector3();
+const cineDesiredLook = new THREE.Vector3();
+const cineRight = new THREE.Vector3();
+const cineFocusTarget = new THREE.Vector3();
+const worldUp = new THREE.Vector3(0, 1, 0);
+let cineMode = false;
+let cineSide: 1 | -1 = 1;
+let cineYawOffset = 0; // 0 = right side, PI = left side; user drag orbits freely
+let cinePitch = 0.44; // radians above horizon (clamped so it never clips under terrain)
+let cineDistance = 2.85;
+let cineDragging = false;
+let cineDragPointerId: number | null = null;
+let cineLastX = 0;
+let cineLastY = 0;
+let cineManualFpv = false;
+let cineInitialized = false;
+let cineFxEnabled = true;
+let cineUiHidden = false;
+let trainPaused = false;
+
+const CozyFilmShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignetteStrength: { value: 0.28 },
+    uWarmth: { value: 0.032 },
+    uSaturation: { value: 1.07 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignetteStrength;
+    uniform float uWarmth;
+    uniform float uSaturation;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = tex.rgb;
+      // Gentle cozy saturation lift
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      // Warm filmic highlight tint
+      col += vec3(uWarmth, uWarmth * 0.45, -uWarmth * 0.55) * smoothstep(0.15, 0.9, luma);
+      // Subtle soft contrast
+      col = clamp((col - 0.5) * 1.04 + 0.5, 0.0, 1.0);
+      // Soft radial vignette
+      vec2 centered = vUv - 0.5;
+      float dist = dot(centered, centered) * 2.1;
+      float vig = 1.0 - smoothstep(0.32, 1.25, dist) * uVignetteStrength;
+      col *= vig;
+      gl_FragColor = vec4(col, tex.a);
+    }
+  `,
+};
+
+let cineComposer: EffectComposer | null = null;
+let cineBokehPass: BokehPass | null = null;
+let cineBloomPass: UnrealBloomPass | null = null;
+
+function ensureCineComposer(): EffectComposer {
+  if (cineComposer) return cineComposer;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const composer = new EffectComposer(renderer);
+  composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  composer.setSize(w, h);
+  composer.addPass(new RenderPass(scene, cineCamera));
+
+  const bokeh = new BokehPass(scene, cineCamera, {
+    focus: cineDistance,
+    aperture: 0.0042,
+    maxblur: 0.018,
+  });
+  composer.addPass(bokeh);
+
+  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.35, 0.88);
+  composer.addPass(bloom);
+
+  composer.addPass(new ShaderPass(CozyFilmShader));
+  composer.addPass(new OutputPass());
+
+  cineComposer = composer;
+  cineBokehPass = bokeh;
+  cineBloomPass = bloom;
+  return composer;
+}
 const atmosphere = new Atmosphere(scene);
 function isTreeTool(
   tool: ToolMode,
@@ -128,6 +233,12 @@ const postcardList = document.getElementById('postcard-list');
 const toastEl = document.getElementById('cozy-toast');
 const hudEl = document.querySelector<HTMLElement>('.hud');
 const photoBarEl = document.getElementById('photo-bar');
+const cineBarEl = document.getElementById('cine-bar');
+const cineBrakeBtn = document.getElementById('cine-brake-btn');
+const cineFpvBtn = document.getElementById('cine-fpv-btn');
+const cineFxBtn = document.getElementById('cine-fx-btn');
+const cineHideUiBtn = document.getElementById('cine-hide-ui-btn');
+const cineShowUiBtn = document.getElementById('cine-show-ui-btn');
 const xrayToggleBtn = document.getElementById('xray-toggle');
 let photoMode = false;
 let xrayUserEnabled = false;
@@ -144,6 +255,7 @@ function syncXRayState(): void {
 }
 
 function setPhotoMode(enabled: boolean): void {
+  if (enabled && cineMode) setCineMode(false);
   photoMode = enabled;
   hudEl?.classList.toggle('hidden', enabled);
   photoBarEl?.classList.toggle('hidden', !enabled);
@@ -154,6 +266,63 @@ function setPhotoMode(enabled: boolean): void {
     isoCamera.setLeftDragPan(true);
   } else {
     isoCamera.setLeftDragPan(activeTool === 'inspect');
+  }
+}
+
+function setCineUiHidden(hidden: boolean): void {
+  cineUiHidden = hidden && cineMode;
+  hudEl?.classList.toggle('cine-ui-hidden', cineUiHidden);
+  cineBarEl?.classList.toggle('hidden', !cineMode || cineUiHidden);
+  cineShowUiBtn?.classList.toggle('hidden', !cineUiHidden);
+}
+
+function syncTrainPauseUI(paused: boolean): void {
+  trainPaused = paused;
+  if (trainToggle) {
+    trainToggle.textContent = paused ? 'Trem: Pausa' : 'Trem: On';
+    trainToggle.classList.toggle('active', !paused);
+  }
+  if (cineBrakeBtn) {
+    cineBrakeBtn.textContent = paused ? 'Continuar' : 'Frear';
+    cineBrakeBtn.classList.toggle('active', paused);
+  }
+}
+
+function setCineMode(enabled: boolean): void {
+  if (enabled) {
+    const state = diorama.getTrainCinematicState();
+    if (!state.ready) {
+      showToast('Coloque um trilho para usar a câmera do trem!');
+      return;
+    }
+    if (photoMode) setPhotoMode(false);
+  }
+  cineMode = enabled;
+  cineInitialized = false;
+  hudEl?.classList.toggle('cine-active', enabled);
+  setCineUiHidden(false);
+  diorama.setTrainHeadlamp(enabled);
+  if (enabled) {
+    hoveredTile = null;
+    diorama.setHoveredTile(null);
+    xrayUserEnabled = false;
+    syncXRayState();
+    syncTrainPauseUI(trainPaused);
+    cineYawOffset = cineSide === 1 ? 0 : Math.PI;
+    cinePitch = 0.44;
+    cineDistance = 2.85;
+    isoCamera.setLeftDragPan(false);
+    isoCamera.setWheelZoom(false);
+    showToast('Arraste: Girar · Scroll: Zoom · Espaço: Frear · H: UI · V/Esc: Sair');
+  } else {
+    cineDragging = false;
+    cineDragPointerId = null;
+    cineManualFpv = false;
+    cineFpvBtn?.classList.remove('active');
+    isoCamera.setLeftDragPan(activeTool === 'inspect');
+    isoCamera.setWheelZoom(
+      !isRampTool(activeTool) && !isStructureTool(activeTool) && !isRotatableLampTool(activeTool),
+    );
   }
 }
 
@@ -480,6 +649,13 @@ function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFr
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (cineMode) {
+    cineDragging = true;
+    cineDragPointerId = e.pointerId;
+    cineLastX = e.clientX;
+    cineLastY = e.clientY;
+    return;
+  }
   if (photoMode) return;
   if (e.button === 2) {
     rightDownPos = { x: e.clientX, y: e.clientY };
@@ -543,6 +719,17 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (cineMode) {
+    if (!cineDragging || (cineDragPointerId !== null && e.pointerId !== cineDragPointerId)) return;
+    const dx = e.clientX - cineLastX;
+    const dy = e.clientY - cineLastY;
+    cineLastX = e.clientX;
+    cineLastY = e.clientY;
+    if (cineManualFpv) return;
+    cineYawOffset -= dx * 0.0075;
+    cinePitch = THREE.MathUtils.clamp(cinePitch + dy * 0.0055, 0.09, 1.18);
+    return;
+  }
   if (photoMode) return;
   if (isoCamera.isMultiTouchActive()) {
     clearPendingTouch();
@@ -592,6 +779,11 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', (e) => {
+  if (cineMode && (cineDragPointerId === null || e.pointerId === cineDragPointerId)) {
+    cineDragging = false;
+    cineDragPointerId = null;
+    return;
+  }
   // Touch single-tap placement (only if finger didn't drag to pan the camera)
   if (e.pointerType === 'touch' && pendingTouchTap) {
     const tap = pendingTouchTap;
@@ -656,7 +848,7 @@ window.addEventListener('pointerup', (e) => {
 
 renderer.domElement.addEventListener('click', (e) => {
   audio.unlock();
-  if (photoMode || isoCamera.wasDrag()) return;
+  if (cineMode || photoMode || isoCamera.wasDrag()) return;
   if (activeTool !== 'inspect' && activeTool !== 'track') return;
   updateHoveredTile(e.clientX, e.clientY);
   if (hoveredTile) {
@@ -783,6 +975,43 @@ document.getElementById('photo-btn')?.addEventListener('click', () => {
   setPhotoMode(true);
 });
 
+document.getElementById('cine-btn')?.addEventListener('click', () => {
+  setCineMode(!cineMode);
+});
+
+document.getElementById('exit-cine-btn')?.addEventListener('click', () => {
+  setCineMode(false);
+});
+
+document.getElementById('cine-side-btn')?.addEventListener('click', () => {
+  cineManualFpv = false;
+  cineFpvBtn?.classList.remove('active');
+  cineSide = cineSide === 1 ? -1 : 1;
+  cineYawOffset += Math.PI;
+});
+
+cineFpvBtn?.addEventListener('click', () => {
+  cineManualFpv = !cineManualFpv;
+  cineFpvBtn.classList.toggle('active', cineManualFpv);
+});
+
+cineFxBtn?.addEventListener('click', () => {
+  cineFxEnabled = !cineFxEnabled;
+  cineFxBtn.classList.toggle('active', cineFxEnabled);
+});
+
+cineBrakeBtn?.addEventListener('click', () => {
+  syncTrainPauseUI(diorama.toggleTrainPause());
+});
+
+cineHideUiBtn?.addEventListener('click', () => {
+  setCineUiHidden(true);
+});
+
+cineShowUiBtn?.addEventListener('click', () => {
+  setCineUiHidden(false);
+});
+
 document.getElementById('exit-photo-btn')?.addEventListener('click', () => {
   setPhotoMode(false);
 });
@@ -876,6 +1105,11 @@ document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((btn) => {
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
+    if (cineMode) {
+      e.preventDefault();
+      cineDistance = THREE.MathUtils.clamp(cineDistance + e.deltaY * 0.0022, 1.45, 6.4);
+      return;
+    }
     // Plain Scroll always zooms the camera; Shift+Scroll rotates the active piece
     if (!e.shiftKey) return;
     if (isRampTool(activeTool)) {
@@ -982,9 +1216,7 @@ renderer.domElement.addEventListener('dblclick', (e) => {
 });
 
 trainToggle?.addEventListener('click', () => {
-  const paused = diorama.toggleTrainPause();
-  trainToggle.textContent = paused ? 'Trem: Pausa' : 'Trem: On';
-  trainToggle.classList.toggle('active', !paused);
+  syncTrainPauseUI(diorama.toggleTrainPause());
 });
 
 document.getElementById('undo-btn')?.addEventListener('click', () => {
@@ -1028,6 +1260,18 @@ window.addEventListener('keydown', (e) => {
     }
   } else if (e.code === 'KeyF') {
     setPhotoMode(!photoMode);
+  } else if (e.code === 'KeyV') {
+    setCineMode(!cineMode);
+  } else if (cineMode && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+    cineManualFpv = false;
+    cineFpvBtn?.classList.remove('active');
+    cineSide = cineSide === 1 ? -1 : 1;
+    cineYawOffset += e.code === 'KeyQ' || e.code === 'ArrowLeft' ? -Math.PI : Math.PI;
+  } else if (cineMode && e.code === 'KeyH') {
+    setCineUiHidden(!cineUiHidden);
+  } else if (cineMode && e.code === 'Space') {
+    e.preventDefault();
+    syncTrainPauseUI(diorama.toggleTrainPause());
   } else if (e.code === 'KeyX') {
     xrayUserEnabled = !xrayUserEnabled;
     syncXRayState();
@@ -1055,7 +1299,9 @@ window.addEventListener('keydown', (e) => {
     setOpenCategory(null);
     setActiveTool('erase');
   } else if (e.code === 'Escape') {
-    if (photoMode) {
+    if (cineMode) {
+      setCineMode(false);
+    } else if (photoMode) {
       setPhotoMode(false);
     } else if (postcardModal && !postcardModal.classList.contains('hidden')) {
       postcardModal.classList.add('hidden');
@@ -1084,7 +1330,16 @@ renderPostcardModal();
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
-  isoCamera.resize(window.innerWidth / window.innerHeight);
+  const aspect = window.innerWidth / window.innerHeight;
+  isoCamera.resize(aspect);
+  cineCamera.aspect = aspect;
+  cineCamera.updateProjectionMatrix();
+  if (cineComposer) {
+    cineComposer.setSize(window.innerWidth, window.innerHeight);
+  }
+  if (cineBloomPass) {
+    cineBloomPass.resolution.set(window.innerWidth, window.innerHeight);
+  }
 });
 
 const clock = new THREE.Clock();
@@ -1092,9 +1347,88 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
-  isoCamera.update(dt);
+  if (!cineMode) {
+    isoCamera.update(dt);
+  }
   atmosphere.update(dt);
   diorama.update(dt, elapsed, atmosphere.getLanternStrength());
+
+  if (cineMode) {
+    const state = diorama.getTrainCinematicState();
+    if (!state.ready) {
+      setCineMode(false);
+    } else {
+      const useFpv = cineManualFpv || state.inTunnel;
+      cineRight.crossVectors(state.forward, worldUp).normalize();
+      if (useFpv) {
+        // First-person cab/boiler view looking down the track (auto-engaged inside tunnels)
+        cineDesiredPos
+          .copy(state.pos)
+          .addScaledVector(state.forward, 0.48)
+          .addScaledVector(worldUp, 0.40);
+        cineDesiredLook
+          .copy(state.pos)
+          .addScaledVector(state.forward, 3.2)
+          .addScaledVector(worldUp, 0.22);
+      } else {
+        // Third-person orbitable tracking shot around the locomotive
+        const horiz = Math.cos(cinePitch) * cineDistance;
+        const vert = Math.sin(cinePitch) * cineDistance + 0.30;
+        const cosY = Math.cos(cineYawOffset);
+        const sinY = Math.sin(cineYawOffset);
+        cineDesiredPos
+          .copy(state.pos)
+          .addScaledVector(cineRight, cosY * horiz)
+          .addScaledVector(state.forward, sinY * horiz + 0.12)
+          .addScaledVector(worldUp, vert);
+        // Prevent camera from clipping below terrain, water, hills, ramps or snow summits
+        const groundY = diorama.getGroundHeightAt(cineDesiredPos.x, cineDesiredPos.z);
+        cineDesiredPos.y = Math.max(cineDesiredPos.y, groundY + 0.30);
+
+        cineDesiredLook
+          .copy(state.pos)
+          .addScaledVector(state.forward, 0.75)
+          .addScaledVector(worldUp, 0.28);
+      }
+      if (!cineInitialized) {
+        cinePos.copy(cineDesiredPos);
+        cineLook.copy(cineDesiredLook);
+        cineInitialized = true;
+      } else {
+        const damp = 1 - Math.exp(-(useFpv ? 7.5 : 5.5) * dt);
+        cinePos.lerp(cineDesiredPos, damp);
+        cineLook.lerp(cineDesiredLook, damp);
+      }
+      if (!useFpv) {
+        const clampedY = diorama.getGroundHeightAt(cinePos.x, cinePos.z) + 0.26;
+        if (cinePos.y < clampedY) cinePos.y = clampedY;
+      }
+      cineCamera.position.copy(cinePos);
+      cineCamera.lookAt(cineLook);
+
+      if (cineFxEnabled) {
+        const composer = ensureCineComposer();
+        if (cineBokehPass) {
+          cineBokehPass.enabled = !state.inTunnel;
+          cineFocusTarget.copy(state.pos).addScaledVector(worldUp, 0.28);
+          const focusDist = useFpv
+            ? 3.2
+            : Math.max(0.8, cineCamera.position.distanceTo(cineFocusTarget));
+          const uniforms = cineBokehPass.uniforms as Record<string, { value: number }>;
+          uniforms.focus.value = focusDist;
+          uniforms.aperture.value = useFpv ? 0.0018 : 0.0042;
+          uniforms.maxblur.value = useFpv ? 0.01 : 0.018;
+        }
+        if (cineBloomPass) {
+          cineBloomPass.strength = state.inTunnel ? 0.28 : 0.16;
+        }
+        composer.render();
+      } else {
+        renderer.render(scene, cineCamera);
+      }
+      return;
+    }
+  }
 
   renderer.render(scene, isoCamera.camera);
 });

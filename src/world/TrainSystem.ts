@@ -29,6 +29,10 @@ export class TrainSystem {
   private readonly carOffsets = [0, 0.66, 1.24];
   private readonly steamPuffs: SteamPuff[] = [];
   private chimneyAnchor: THREE.Object3D;
+  private readonly headlamp: THREE.PointLight;
+  private readonly cinePos = new THREE.Vector3();
+  private readonly cineForward = new THREE.Vector3(0, 0, 1);
+  private cineInTunnel = false;
 
   private readonly startPos = new THREE.Vector3();
   private hasStartPos = false;
@@ -46,6 +50,7 @@ export class TrainSystem {
 
   private paused = false;
   private speed = 1.75;
+  private currentSpeed = 1.75;
   private puffTimer = 0;
   private whistleTimer = 0;
   private whistlePuffCooldown = 0;
@@ -65,6 +70,11 @@ export class TrainSystem {
       car.visible = false;
       this.group.add(car);
     }
+
+    // Warm locomotive headlamp used inside tunnels during cinematic camera mode
+    this.headlamp = new THREE.PointLight(0xffdf9e, 0, 5.5, 1.5);
+    this.headlamp.position.set(0, 0.30, 0.48);
+    this.cars[0].add(this.headlamp);
 
     const icoGeo = new THREE.IcosahedronGeometry(0.058, 0);
     const dodecaGeo = new THREE.DodecahedronGeometry(0.055, 0);
@@ -122,6 +132,24 @@ export class TrainSystem {
     this.whistleTimer = 1.55;
     this.whistlePuffCooldown = 0;
     this.spawnPuff(1.6, true);
+  }
+
+  public setHeadlampEnabled(enabled: boolean): void {
+    this.headlamp.intensity = enabled ? 2.4 : 0;
+  }
+
+  public getCinematicState(): {
+    ready: boolean;
+    pos: THREE.Vector3;
+    forward: THREE.Vector3;
+    inTunnel: boolean;
+  } {
+    return {
+      ready: this.initialized && this.cars[0].visible,
+      pos: this.cinePos,
+      forward: this.cineForward,
+      inTunnel: this.cineInTunnel,
+    };
   }
 
   public getApproachEntryDir(
@@ -226,8 +254,18 @@ export class TrainSystem {
       this.stationStopTimer = Math.max(0, this.stationStopTimer - dt);
     }
 
-    if (!this.paused && this.stationStopTimer <= 0) {
-      let remaining = this.speed * dt;
+    // Smooth rail inertia when braking or accelerating back to cruising speed
+    const targetSpeed = this.paused ? 0 : this.speed;
+    if (this.currentSpeed > targetSpeed) {
+      const decel = 1.15; // ~1.5s glide to a halt on steel rails
+      this.currentSpeed = Math.max(targetSpeed, this.currentSpeed - decel * dt);
+    } else if (this.currentSpeed < targetSpeed) {
+      const accel = 1.35; // gentle steam pull-away
+      this.currentSpeed = Math.min(targetSpeed, this.currentSpeed + accel * dt);
+    }
+
+    if (this.stationStopTimer <= 0 && this.currentSpeed > 0.001) {
+      let remaining = this.currentSpeed * dt;
       while (remaining > 0.0001) {
         const node = tracks.getNodeAt(this.curGx, this.curGz, this.curLevel);
         if (!node) break;
@@ -322,12 +360,24 @@ export class TrainSystem {
       const locoPos = curve.getPointAt(u);
       const locoTan = curve.getTangentAt(u).normalize();
 
+      this.cinePos.copy(locoPos);
+      this.cineForward.copy(locoTan);
       this.placeCar(this.cars[0], locoPos, locoTan);
 
       for (let i = 1; i < this.cars.length; i++) {
         const sample = this.sampleTrail(this.totalDist - this.carOffsets[i]);
         this.placeCar(this.cars[i], sample.pos, sample.forward);
       }
+
+      let nextIsTunnel = false;
+      if (this.exitDir) {
+        const exitMeta = TRACK_DIRS.find((d) => d.key === this.exitDir);
+        if (exitMeta) {
+          const nb = tracks.getConnectedNeighbor(activeNode, exitMeta);
+          if (nb?.isTunnel && u > 0.35) nextIsTunnel = true;
+        }
+      }
+      this.cineInTunnel = Boolean(activeNode.isTunnel || nextIsTunnel);
     }
 
     const underCover =
