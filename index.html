@@ -65,9 +65,9 @@
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 20h14"/></svg>
               <span class="rail-label">Importar (.json)</span>
             </button>
-            <button class="icon-btn" id="reset-btn" aria-label="Reiniciar mapa padrão">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/><path d="M14.5 14.5l6 6"/><path d="M20.5 14.5l-6 6"/></svg>
-              <span class="rail-label">Reiniciar mapa</span>
+            <button class="icon-btn" id="settings-btn" aria-label="Configurações e Novo Mapa">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span class="rail-label">Configurações</span>
             </button>
             <button class="icon-btn" id="photo-btn" aria-label="Modo Foto (F)">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
@@ -128,8 +128,11 @@
           <button class="chip" id="move-train-btn" title="Clique em um trilho para reposicionar o trem (ou dê duplo clique no modo Inspecionar)">Mover Trem</button>
           <div class="divider-h"></div>
           <button class="chip" id="xray-toggle" title="Visualização Raio-X (X)">Raio-X</button>
+          <div class="level-row" role="group" aria-label="Nível de Construção">
+            <button class="chip mini-chip active" data-level="auto" title="Construção automática na superfície do terreno">Auto</button>
+          </div>
           <div class="level-row" role="group" aria-label="Nível Raio-X">
-            <button class="chip mini-chip active" data-level="1">0</button>
+            <button class="chip mini-chip" data-level="1">0</button>
             <button class="chip mini-chip" data-level="2">+1</button>
             <button class="chip mini-chip" data-level="3">+2</button>
           </div>
@@ -149,43 +152,101 @@
       <footer class="hud-bottom">
 
         <div class="dock-stack">
-          <button class="pill rotate-fab hidden" id="rotate-piece-btn" title="Girar peça (R / Scroll)">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
-            <span>Girar Peça</span>
-          </button>
+          <div class="fab-row">
+            <button class="pill rotate-fab hidden" id="rotate-piece-btn" title="Girar peça (R / Scroll)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>
+              <span>Girar Peça</span>
+            </button>
+            <label class="pill auto-rot-pill hidden" id="auto-rot-tree-wrap" title="Girar árvores automaticamente a cada clique">
+              <input type="checkbox" id="auto-rot-tree" checked />
+              <span>Girar auto</span>
+            </label>
+          </div>
+          <div class="pill object-subcats hidden" id="portal-bar" role="group" aria-label="Letra do Portal de Borda">
+            <button class="chip mini-chip portal-chip active" data-portal-letter="A" style="--pcol:#c96e4b">A</button>
+            <button class="chip mini-chip portal-chip" data-portal-letter="B" style="--pcol:#5b8c5a">B</button>
+            <button class="chip mini-chip portal-chip" data-portal-letter="C" style="--pcol:#4d79a8">C</button>
+            <button class="chip mini-chip portal-chip" data-portal-letter="D" style="--pcol:#c99a3b">D</button>
+            <button class="chip mini-chip portal-chip" data-portal-letter="E" style="--pcol:#8a5a8c">E</button>
+          </div>
+          <div class="pill object-subcats hidden" id="object-subcats" role="group" aria-label="Subcategorias de Objetos">
+            <button class="chip mini-chip active" data-obj-sub="trees">Árvores</button>
+            <button class="chip mini-chip" data-obj-sub="lamps">Postes</button>
+            <button class="chip mini-chip" data-obj-sub="details">Detalhes</button>
+          </div>
           <div class="pill subtools-pill hidden" id="subtools-bar" role="group" aria-label="Itens da categoria">
-            <button class="chip thumb-chip" data-tool="tree_blossom" data-group="objects" title="Cerejeira">
+            <button class="chip thumb-chip" data-tool="tree_blossom" data-group="objects" data-obj-sub="trees" title="Cerejeira">
               <img class="tree-thumb" data-tree-thumb="blossom" alt="Cerejeira" />
               <span>Cerejeira</span>
             </button>
-            <button class="chip thumb-chip" data-tool="tree_pine" data-group="objects" title="Pinheiro">
+            <button class="chip thumb-chip" data-tool="tree_pine" data-group="objects" data-obj-sub="trees" title="Pinheiro">
               <img class="tree-thumb" data-tree-thumb="pine" alt="Pinheiro" />
               <span>Pinheiro</span>
             </button>
-            <button class="chip thumb-chip" data-tool="tree_oak" data-group="objects" title="Carvalho">
+            <button class="chip thumb-chip" data-tool="tree_oak" data-group="objects" data-obj-sub="trees" title="Carvalho">
               <img class="tree-thumb" data-tree-thumb="oak" alt="Carvalho" />
               <span>Carvalho</span>
             </button>
-            <button class="chip thumb-chip" data-tool="tree_willow" data-group="objects" title="Salgueiro">
+            <button class="chip thumb-chip" data-tool="tree_willow" data-group="objects" data-obj-sub="trees" title="Salgueiro">
               <img class="tree-thumb" data-tree-thumb="willow" alt="Salgueiro" />
               <span>Salgueiro</span>
             </button>
-            <button class="chip thumb-chip" data-tool="tree_cypress" data-group="objects" title="Cipreste">
+            <button class="chip thumb-chip" data-tool="tree_cypress" data-group="objects" data-obj-sub="trees" title="Cipreste">
               <img class="tree-thumb" data-tree-thumb="cypress" alt="Cipreste" />
               <span>Cipreste</span>
             </button>
-            <span class="sub-divider" data-group="objects" aria-hidden="true"></span>
-            <button class="chip thumb-chip" data-tool="lantern_iron" data-group="objects" title="Poste Clássico (Shift+Scroll/R para girar)">
+            <button class="chip thumb-chip" data-tool="lantern_iron" data-group="objects" data-obj-sub="lamps" title="Poste Clássico (Shift+Scroll/R para girar)">
               <img class="tree-thumb" data-lamp-thumb="iron" alt="Poste Clássico" />
               <span>Clássico</span>
             </button>
-            <button class="chip thumb-chip" data-tool="lantern_garden" data-group="objects" title="Lanterna de Jardim (Scroll/R para girar)">
+            <button class="chip thumb-chip" data-tool="lantern_garden" data-group="objects" data-obj-sub="lamps" title="Lanterna de Jardim (Shift+Scroll/R para girar)">
               <img class="tree-thumb" data-lamp-thumb="garden" alt="Lanterna de Jardim" />
               <span>Jardim</span>
             </button>
-            <button class="chip thumb-chip" data-tool="lantern_harbor" data-group="objects" title="Poste Duplo (Scroll/R para girar)">
+            <button class="chip thumb-chip" data-tool="lantern_harbor" data-group="objects" data-obj-sub="lamps" title="Poste Duplo (Shift+Scroll/R para girar)">
               <img class="tree-thumb" data-lamp-thumb="harbor" alt="Poste Duplo" />
               <span>Duplo</span>
+            </button>
+
+            <button class="chip thumb-chip" data-tool="bench_rustic" data-group="objects" data-obj-sub="details" title="Banco Rústico (Shift+Scroll/R para girar)">
+              <img class="tree-thumb" data-detail-thumb="bench_rustic" alt="Banco Rústico" />
+              <span>Banco</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="bench_park" data-group="objects" data-obj-sub="details" title="Banco de Parque (Shift+Scroll/R para girar)">
+              <img class="tree-thumb" data-detail-thumb="bench_park" alt="Banco de Parque" />
+              <span>Parque</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="bush_moss" data-group="objects" data-obj-sub="details" title="Arbusto com Musgo">
+              <img class="tree-thumb" data-detail-thumb="bush_moss" alt="Arbusto" />
+              <span>Arbusto</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="flowers_wild" data-group="objects" data-obj-sub="details" title="Flores Silvestres">
+              <img class="tree-thumb" data-detail-thumb="flowers_wild" alt="Flores" />
+              <span>Flores</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="planter_box" data-group="objects" data-obj-sub="details" title="Floreira com Regador">
+              <img class="tree-thumb" data-detail-thumb="planter_box" alt="Floreira" />
+              <span>Floreira</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="rocks_moss" data-group="objects" data-obj-sub="details" title="Pedras com Musgo">
+              <img class="tree-thumb" data-detail-thumb="rocks_moss" alt="Pedras" />
+              <span>Pedras</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="fence_straight" data-group="objects" data-obj-sub="details" title="Cerca Reta (alinha nas bordas do tile)">
+              <img class="tree-thumb" data-detail-thumb="fence_straight" alt="Cerca" />
+              <span>Cerca</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="fence_corner" data-group="objects" data-obj-sub="details" title="Cerca de Canto (alinha nos cantos do tile)">
+              <img class="tree-thumb" data-detail-thumb="fence_corner" alt="Canto" />
+              <span>Canto</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="fence_gate" data-group="objects" data-obj-sub="details" title="Portão de Madeira (alinha nas bordas do tile)">
+              <img class="tree-thumb" data-detail-thumb="fence_gate" alt="Portão" />
+              <span>Portão</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="level_crossing" data-group="objects" data-obj-sub="details" title="Passagem de Nível (coloque sobre um trilho plano)">
+              <img class="tree-thumb" data-detail-thumb="level_crossing" alt="Passagem" />
+              <span>Passagem</span>
             </button>
 
             <button class="chip thumb-chip" data-tool="cottage" data-group="structures" title="Casa">
@@ -244,6 +305,10 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V11a8 8 0 0 1 16 0v9"/><path d="M9 20v-6a3 3 0 0 1 6 0v6"/></svg>
               <span>Túnel</span>
             </button>
+            <button class="chip" data-tool="portal" title="Portal de borda (liga A↔A, B↔B...)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16"/><path d="M8 9l-3 3 3 3"/><path d="M16 9l3 3-3 3"/></svg>
+              <span>Portal</span>
+            </button>
             <button class="chip" data-category="objects" title="Objetos">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l-6 9h4l-3 5h10l-3-5h4z"/><path d="M12 17v4"/></svg>
               <span>Objetos</span>
@@ -301,6 +366,58 @@
           <button class="chip" id="close-postcards">Fechar</button>
         </div>
         <div class="postcard-grid" id="postcard-list"></div>
+      </div>
+    </div>
+
+    <div class="modal-backdrop hidden" id="settings-modal" role="dialog" aria-modal="true">
+      <div class="modal-card settings-card">
+        <div class="modal-header">
+          <h2>Configurações &amp; Novo Mapa</h2>
+          <button class="chip" id="close-settings">Fechar</button>
+        </div>
+        <div class="settings-section">
+          <h3>Tema do mapa</h3>
+          <div class="settings-btn-row">
+            <button class="chip map-size-btn active" data-theme-pick="valley">Vale Verde</button>
+            <button class="chip map-size-btn" data-theme-pick="desert">Deserto</button>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>Mapa atual</h3>
+          <p class="settings-desc">
+            Tamanho: <strong id="current-map-size">16×16</strong>
+            <span id="current-seed-wrap" class="hidden"> · Seed: <strong id="current-map-seed">—</strong></span>
+          </p>
+          <button class="chip active" id="reset-default-btn">Reiniciar mapa padrão (16×16)</button>
+        </div>
+        <div class="settings-section">
+          <h3>Novo mapa 100% plano (grama lisa)</h3>
+          <div class="settings-btn-row">
+            <button class="chip map-size-btn" data-new-map="16" data-map-mode="empty">16×16</button>
+            <button class="chip map-size-btn" data-new-map="20" data-map-mode="empty">20×20</button>
+            <button class="chip map-size-btn" data-new-map="24" data-map-mode="empty">24×24</button>
+          </div>
+        </div>
+        <div class="settings-section">
+          <h3>Novo mapa generativo (por seed)</h3>
+          <div class="seed-row">
+            <input
+              type="text"
+              id="seed-input"
+              class="seed-input"
+              placeholder="Ex.: vale-do-cha"
+              maxlength="24"
+              aria-label="Seed do mapa"
+            />
+            <button class="chip map-size-btn" id="seed-random-btn" type="button">Aleatória</button>
+          </div>
+          <div class="settings-btn-row">
+            <button class="chip map-size-btn" data-new-map="16" data-map-mode="generative">16×16</button>
+            <button class="chip map-size-btn" data-new-map="20" data-map-mode="generative">20×20</button>
+            <button class="chip map-size-btn" data-new-map="24" data-map-mode="generative">24×24</button>
+          </div>
+        </div>
+        <p class="help-tip">Criar ou reiniciar substitui o salvamento automático atual. Exporte em .json antes se quiser guardar esta maquete.</p>
       </div>
     </div>
 

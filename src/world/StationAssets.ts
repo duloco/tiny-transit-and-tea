@@ -25,34 +25,111 @@ export interface StationVisual {
   smokePuffs?: THREE.Mesh[];
 }
 
-export function createStationMesh(kind: StructureKind): StationVisual {
+// Shared uniforms controlling slow snow & rain wetness on upward-facing structure roofs
+const roofSnowUniform = { value: 0 };
+const roofWetUniform = { value: 0 };
+const patchedRoofMaterials = new WeakSet<THREE.Material>();
+
+export function setRoofSnowAmount(amount: number): void {
+  roofSnowUniform.value = THREE.MathUtils.clamp(amount, 0, 1);
+}
+
+export function getRoofSnowAmount(): number {
+  return roofSnowUniform.value;
+}
+
+export function setRoofWetAmount(amount: number): void {
+  roofWetUniform.value = THREE.MathUtils.clamp(amount, 0, 1);
+}
+
+export function getRoofWetAmount(): number {
+  return roofWetUniform.value;
+}
+
+function attachRoofSnowShader(mat: THREE.MeshStandardMaterial): void {
+  if (patchedRoofMaterials.has(mat)) return;
+  patchedRoofMaterials.add(mat);
+  mat.customProgramCacheKey = () => 'cozy-roof-weather-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnowCover = roofSnowUniform;
+    shader.uniforms.uWetAmount = roofWetUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vSnowWorldNormal;',
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        '#include <beginnormal_vertex>\nvSnowWorldNormal = normalize(mat3(modelMatrix) * objectNormal);',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform float uSnowCover;\nuniform float uWetAmount;\nvarying vec3 vSnowWorldNormal;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float upMask = smoothstep(0.32, 0.78, vSnowWorldNormal.y);
+        float wetMask = upMask * uWetAmount;
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.76, wetMask * 0.72);
+        float snowMask = upMask * uSnowCover;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), snowMask * 0.92);`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.28, smoothstep(0.32, 0.78, vSnowWorldNormal.y) * uWetAmount * 0.85);`,
+      );
+  };
+  mat.needsUpdate = true;
+}
+
+function applySnowToStructure(
+  group: THREE.Group,
+  windowMat: THREE.MeshStandardMaterial,
+  smokePuffs?: THREE.Mesh[],
+): void {
+  const smokeSet = new Set(smokePuffs ?? []);
+  group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    if (smokeSet.has(obj)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (m === windowMat) continue;
+      if (m instanceof THREE.MeshStandardMaterial) {
+        attachRoofSnowShader(m);
+      }
+    }
+  });
+}
+
+export function createStationMesh(kind: StructureKind, withRoofSnow = true): StationVisual {
+  let visual: StationVisual;
   if (kind === 'cottage') {
     const { group, windowMat, smokePuffs } = createCozyCottage();
-    return { group, windowMat, passengers: [], smokePuffs };
-  }
-
-  if (kind === 'bakery') {
+    visual = { group, windowMat, passengers: [], smokePuffs };
+  } else if (kind === 'bakery') {
     const { group, windowMat, smokePuffs } = createCozyBakery();
-    return { group, windowMat, passengers: [], smokePuffs };
-  }
-
-  if (kind === 'tea_house') {
+    visual = { group, windowMat, passengers: [], smokePuffs };
+  } else if (kind === 'tea_house') {
     const { group, windowMat, smokePuffs } = createCozyTeaShop();
-    return { group, windowMat, passengers: [], smokePuffs };
-  }
-
-  if (kind === 'greenhouse') {
+    visual = { group, windowMat, passengers: [], smokePuffs };
+  } else if (kind === 'greenhouse') {
     const { group, windowMat } = createCozyGreenhouse();
-    return { group, windowMat, passengers: [] };
-  }
-
-  if (kind === 'train_station') {
+    visual = { group, windowMat, passengers: [] };
+  } else if (kind === 'train_station') {
     const { group, windowMat, smokePuffs } = createCozyTrainStation();
-    return { group, windowMat, passengers: [], smokePuffs };
+    visual = { group, windowMat, passengers: [], smokePuffs };
+  } else {
+    const { group, windowMat } = createCozyObservatory();
+    visual = { group, windowMat, passengers: [] };
   }
 
-  const { group, windowMat } = createCozyObservatory();
-  return { group, windowMat, passengers: [] };
+  if (withRoofSnow) {
+    applySnowToStructure(visual.group, visual.windowMat, visual.smokePuffs);
+  }
+  return visual;
 }
 
 /**
@@ -80,7 +157,7 @@ export function generateStructureThumbnails(size = 96): Record<StructureKind, st
   const dim = new THREE.Vector3();
 
   for (const { id } of STRUCTURE_VARIANTS) {
-    const { group } = createStationMesh(id);
+    const { group } = createStationMesh(id, false);
     // Compute bounding box so every structure (including 2-tile train station and tall observatory) fits cleanly
     box.setFromObject(group);
     box.getCenter(center);

@@ -267,6 +267,11 @@ canvas:active {
   padding: 6px 10px;
 }
 
+.object-subcats {
+  padding: 4px 6px;
+  gap: 4px;
+}
+
 .hidden {
   display: none !important;
 }
@@ -552,6 +557,86 @@ canvas:active {
   text-align: center;
 }
 
+.settings-card {
+  width: min(460px, 100%);
+}
+
+.settings-section {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #fffaf0;
+  border: 1px solid var(--border-warm);
+  margin-bottom: 10px;
+}
+
+.settings-section h3 {
+  font-size: 0.88rem;
+  margin-bottom: 6px;
+}
+
+.settings-desc {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.settings-btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.seed-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.seed-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-warm);
+  background: #fcf6eb;
+  color: var(--text-main);
+  font-size: 0.82rem;
+  font-family: inherit;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.seed-input:focus {
+  outline: 2px solid var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.map-size-btn {
+  border: 1px solid var(--border-warm) !important;
+  padding: 7px 14px !important;
+  background: rgba(138, 108, 78, 0.08) !important;
+  color: var(--text-main) !important;
+}
+
+.map-size-btn:hover,
+.map-size-btn.active {
+  background: var(--accent) !important;
+  color: #fffaf3 !important;
+}
+
+.portal-chip {
+  min-width: 28px;
+  justify-content: center;
+  font-weight: 800;
+  border: 1.5px solid var(--pcol, var(--accent)) !important;
+  color: var(--pcol, var(--accent)) !important;
+}
+
+.portal-chip.active {
+  background: var(--pcol, var(--accent)) !important;
+  color: #fffaf3 !important;
+}
+
 .hud.cine-active .icon-rail,
 .hud.cine-active .hud-right-col,
 .hud.cine-active .hud-bottom,
@@ -653,6 +738,28 @@ canvas:active {
 
 .mobile-only {
   display: none !important;
+}
+
+.fab-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.auto-rot-pill {
+  gap: 7px;
+  padding: 8px 13px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+}
+
+.auto-rot-pill input[type='checkbox'] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
 }
 
 .rotate-fab {

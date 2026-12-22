@@ -1,7 +1,24 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  createViaductAbutment,
+  createViaductContinuousArch,
+  createViaductDeckOnly,
+  createViaductPier,
+} from './ViaductAssets';
 
 export type DirKey = 'N' | 'E' | 'S' | 'W';
+
+export const PORTAL_LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
+export type PortalLetter = (typeof PORTAL_LETTERS)[number];
+
+export const PORTAL_COLORS: Record<string, string> = {
+  A: '#c96e4b',
+  B: '#5b8c5a',
+  C: '#4d79a8',
+  D: '#c99a3b',
+  E: '#8a5a8c',
+};
 
 export const TRACK_DIRS: { key: DirKey; dx: number; dz: number; opposite: DirKey }[] = [
   { key: 'N', dx: 0, dz: -1, opposite: 'S' },
@@ -18,9 +35,11 @@ export interface TrackNode {
   isWater: boolean;
   isTunnel: boolean;
   tunnelOpenDirs?: Set<DirKey>;
+  portalLabel?: string;
   rampDir: [number, number] | null;
   rampSpan: number; // height difference (e.g. 0.56)
   switchBranch: boolean;
+  viaductRole?: 'pier' | 'span' | 'corner' | 'abutment';
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -86,6 +105,10 @@ export class TrackNetwork {
   private switchBranchMat!: THREE.MeshStandardMaterial;
   private hoveredSwitchKey: string | null = null;
   private isLowerTerrainAt?: (gx: number, gz: number, level: number) => boolean;
+  private getGroundYAt?: (gx: number, gz: number) => number;
+  private isPierBlockedAt?: (gx: number, gz: number, level: number) => boolean;
+  private gridSize = 16;
+  private readonly portalBadgeCache = new Map<string, THREE.SpriteMaterial>();
   private xrayEnabled = false;
   private xrayLevel = 1;
 
@@ -132,9 +155,13 @@ export class TrackNetwork {
   constructor(
     parent: THREE.Group,
     isLowerTerrainAt?: (gx: number, gz: number, level: number) => boolean,
+    getGroundYAt?: (gx: number, gz: number) => number,
+    isPierBlockedAt?: (gx: number, gz: number, level: number) => boolean,
   ) {
     parent.add(this.group);
     this.isLowerTerrainAt = isLowerTerrainAt;
+    this.getGroundYAt = getGroundYAt;
+    this.isPierBlockedAt = isPierBlockedAt;
     this.buildSwitchIndicator();
     parent.add(this.switchIndicator);
   }
@@ -289,6 +316,113 @@ export class TrackNetwork {
       }
     }
     return closest;
+  }
+
+  public setGridSize(size: number): void {
+    this.gridSize = size;
+  }
+
+  public getEdgeDir(node: TrackNode): DirKey | null {
+    if (node.gx === 0) return 'W';
+    if (node.gx === this.gridSize - 1) return 'E';
+    if (node.gz === 0) return 'N';
+    if (node.gz === this.gridSize - 1) return 'S';
+    return null;
+  }
+
+  public setPortalLabel(
+    gx: number,
+    gz: number,
+    level: number,
+    label: string | undefined,
+  ): boolean {
+    const node = this.nodes.get(this.key(gx, gz, level));
+    if (!node) return false;
+    node.portalLabel = label;
+    this.rebuild();
+    return true;
+  }
+
+  public findPortalPartner(node: TrackNode): TrackNode | null {
+    if (!node.portalLabel) return null;
+    for (const other of this.nodes.values()) {
+      if (other !== node && other.portalLabel === node.portalLabel) {
+        return other;
+      }
+    }
+    return null;
+  }
+
+  private getPortalBadgeMaterial(label: string): THREE.SpriteMaterial {
+    const cached = this.portalBadgeCache.get(label);
+    if (cached) return cached;
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d')!;
+    const bg = PORTAL_COLORS[label] ?? '#c96e4b';
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.fillStyle = bg;
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#fcf6eb';
+    ctx.stroke();
+    ctx.fillStyle = '#fffaf3';
+    ctx.font = 'bold 64px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, 64, 68);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    this.portalBadgeCache.set(label, mat);
+    return mat;
+  }
+
+  private addEdgePortalArch(node: TrackNode, edgeDir: DirKey, label: string): void {
+    const d = TRACK_DIRS.find((m) => m.key === edgeDir)!;
+    const archGroup = new THREE.Group();
+    archGroup.position.set(
+      node.worldPos.x + d.dx * 0.48,
+      node.worldPos.y - 0.02,
+      node.worldPos.z + d.dz * 0.48,
+    );
+    archGroup.rotation.y = Math.atan2(d.dx, d.dz);
+
+    const col = new THREE.Color(PORTAL_COLORS[label] ?? '#c96e4b');
+    const accentMat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.72, flatShading: true });
+
+    for (const sx of [-0.26, 0.26]) {
+      const pillar = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.5, 0.13),
+        this.portalStoneMat,
+      );
+      pillar.position.set(sx, 0.25, 0);
+      pillar.castShadow = true;
+      archGroup.add(pillar);
+    }
+
+    const lintel = new THREE.Mesh(
+      new THREE.BoxGeometry(0.68, 0.13, 0.15),
+      accentMat,
+    );
+    lintel.position.set(0, 0.53, 0);
+    lintel.castShadow = true;
+    archGroup.add(lintel);
+
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.44), this.portalDarkMat);
+    back.position.set(0, 0.24, 0.04);
+    back.rotation.y = Math.PI;
+    archGroup.add(back);
+
+    const badge = new THREE.Sprite(this.getPortalBadgeMaterial(label));
+    badge.position.set(0, 0.88, 0);
+    badge.scale.set(0.44, 0.44, 1);
+    badge.renderOrder = 10;
+    archGroup.add(badge);
+
+    this.group.add(archGroup);
   }
 
   public getConnectedNeighbor(node: TrackNode, dir: (typeof TRACK_DIRS)[number]): TrackNode | null {
@@ -536,6 +670,8 @@ export class TrackNetwork {
       );
     }
 
+    this.buildContinuousViaductArches();
+
     if (sleeperMatrices.length > 0) {
       const sleeperGeo = new THREE.BoxGeometry(0.46, 0.035, 0.085);
       const instanced = new THREE.InstancedMesh(
@@ -731,10 +867,20 @@ export class TrackNetwork {
       const d = connected[0];
       const edge = this.getEdgePoint(node, d.dx * 0.5, d.dz * 0.5);
       const center = node.worldPos.clone();
+      const edgeDir = node.portalLabel ? this.getEdgeDir(node) : null;
+      if (edgeDir && edgeDir !== d.key) {
+        const em = TRACK_DIRS.find((m) => m.key === edgeDir)!;
+        const outEdge = this.getEdgePoint(node, em.dx * 0.5, em.dz * 0.5);
+        this.buildSegmentCurve([edge, center, outEdge], 4, sleeperMatrices, railGeos);
+        this.addEdgePortalArch(node, edgeDir, node.portalLabel!);
+        return;
+      }
       const endPt = this.getEdgePoint(node, -d.dx * 0.14, -d.dz * 0.14);
       this.buildSegmentCurve([edge, center, endPt], 3, sleeperMatrices, railGeos);
-      if (!node.isTunnel) {
+      if (!node.isTunnel && !node.portalLabel) {
         this.addBufferStop(endPt, new THREE.Vector3(-d.dx, 0, -d.dz));
+      } else if (node.portalLabel && edgeDir) {
+        this.addEdgePortalArch(node, edgeDir, node.portalLabel);
       }
       return;
     }
@@ -1016,7 +1162,7 @@ export class TrackNetwork {
     woodGeos: THREE.BufferGeometry[],
     stoneGeos: THREE.BufferGeometry[],
     stoneLightGeos: THREE.BufferGeometry[],
-    brickGeos: THREE.BufferGeometry[],
+    _brickGeos: THREE.BufferGeometry[],
     ironGeos: THREE.BufferGeometry[],
     glowGeos: THREE.BufferGeometry[],
   ): void {
@@ -1116,103 +1262,67 @@ export class TrackNetwork {
       }
     };
 
-    // 2. VIADUCT SECTION (elevated level >= 2)
-    //    - Automatically shows an OPEN BRICK ARCH when a track passes underneath (`belowTrack`).
-    //    - Automatically shows a SOLID STONE WALL with corner pilasters when nothing passes under.
+    // 2. HIGH MODULAR RAILWAY VIADUCT (level >= 2 / +1 and above)
+    //    - Pier spacing: every 3 tiles (`pier - span - span - pier`), skipping blocked tiles.
+    //    - Lanterns appear ONLY on piers (clean, classic silhouette).
+    //    - Continuous arch vaults are spanned across the exact gap between piers below in `buildContinuousViaductArches`.
     if (node.level >= 2) {
       const belowTrack = this.getNodeAt(node.gx, node.gz, node.level - 1);
-      const baseY = belowTrack ? belowTrack.worldPos.y - 0.025 : Math.max(0.14, wy - 0.56);
-      const spanH = wy - 0.04 - baseY;
-      if (spanH > 0.36) {
-        if (!belowTrack) {
-          // Solid stone viaduct (no underpass opening, zero coplanar overlap with corner pilasters)
-          const midY = baseY + spanH / 2;
-          pushGeo(stoneGeos, new THREE.BoxGeometry(0.88, spanH, 0.88), wx, midY, wz);
-          for (const sx of [-0.39, 0.39]) {
-            for (const sz of [-0.39, 0.39]) {
-              pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.14, spanH, 0.14), wx + sx, midY, wz + sz);
-            }
-          }
-          // Overhanging cut-stone coping deck flush under sleepers
-          pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.96, 0.06, 0.96), wx, deckY, wz);
-          addGuardrails(wy - 0.02);
-          return;
-        }
+      const terrainY = this.getGroundYAt ? this.getGroundYAt(node.gx, node.gz) : 0.14;
+      const dropH = Math.max(0.58, wy - terrainY);
 
-        // Open brick-arch viaduct aligned to the track passing underneath
-        let archAlongX = true;
-        const belowDirs = TRACK_DIRS.filter(
-          (d) => this.getConnectedNeighbor(belowTrack, d) !== null,
-        );
-        if (belowDirs.length > 0 && Math.abs(belowDirs[0].dz) > Math.abs(belowDirs[0].dx)) {
-          archAlongX = false;
-        }
-        const archRotY = archAlongX ? 0 : Math.PI / 2;
+      const nConn = connected.has('N');
+      const sConn = connected.has('S');
+      const eConn = connected.has('E');
+      const wConn = connected.has('W');
+      const alongX = (eConn || wConn) && !(nConn || sConn);
+      const axisRotY = alongX ? Math.PI / 2 : 0;
 
-        const addV = (
-          list: THREE.BufferGeometry[],
-          geo: THREE.BufferGeometry,
-          lx: number,
-          ly: number,
-          lz: number,
-          rx = 0,
-        ): void => {
-          if (rx !== 0) geo.rotateX(rx);
-          geo.translate(lx, ly, lz);
-          if (archRotY !== 0) geo.rotateY(archRotY);
-          geo.translate(wx, baseY, wz);
-          list.push(geo);
-        };
-
-        const archR = 0.22;
-        const springY = Math.min(spanH - 0.28, 0.26);
-        const midY = spanH / 2;
-
-        // Flanking stone piers (x in [-0.44, 0.44]) + proud corner pilasters (x in [-0.46, 0.46])
-        for (const sz of [-0.35, 0.35]) {
-          addV(stoneGeos, new THREE.BoxGeometry(0.88, spanH, 0.22), 0, midY, sz);
-          for (const fx of [-0.39, 0.39]) {
-            addV(stoneLightGeos, new THREE.BoxGeometry(0.14, spanH, 0.26), fx, midY, sz);
+      // Check whether this tile is directly against higher/same-level solid ground (abutment / tunnel exit)
+      let abutRotY: number | null = null;
+      if (this.isLowerTerrainAt) {
+        for (const d of TRACK_DIRS) {
+          if (!connected.has(d.key)) continue;
+          const nbIsLower = this.isLowerTerrainAt(node.gx + d.dx, node.gz + d.dz, node.level);
+          const oppDir = TRACK_DIRS.find((m) => m.key === d.opposite)!;
+          const oppIsLower = this.isLowerTerrainAt(node.gx + oppDir.dx, node.gz + oppDir.dz, node.level);
+          if (!nbIsLower && oppIsLower) {
+            abutRotY = Math.atan2(-d.dx, -d.dz);
+            break;
           }
         }
-        // Upper stone spandrel beam inset cleanly inside piers & pilasters (no coplanar faces)
-        const spandrelH = Math.max(0.08, spanH - (springY + archR * 0.55));
-        addV(stoneGeos, new THREE.BoxGeometry(0.86, spandrelH, 0.47), 0, spanH - spandrelH / 2, 0);
-
-        // Matching terracotta brick arch voussoirs + jambs cleanly proud of the stone face
-        const segs = 9;
-        for (const fx of [-0.462, 0.462]) {
-          for (let i = 0; i < segs; i++) {
-            const a = (Math.PI * (i + 0.5)) / segs;
-            const vr = archR + 0.036;
-            addV(
-              brickGeos,
-              new THREE.BoxGeometry(0.065, 0.072, 0.074),
-              fx,
-              springY + Math.sin(a) * vr,
-              Math.cos(a) * vr,
-              Math.PI / 2 - a,
-            );
-          }
-          for (const sz of [-1, 1]) {
-            const jambSteps = Math.max(2, Math.round(springY / 0.09));
-            for (let j = 0; j < jambSteps; j++) {
-              addV(
-                brickGeos,
-                new THREE.BoxGeometry(0.062, 0.09, 0.068),
-                fx,
-                0.045 + j * 0.09,
-                sz * (archR + 0.032),
-              );
-            }
-          }
-        }
-
-        // Overhanging cut-stone coping deck flush under sleepers
-        pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.96, 0.06, 0.96), wx, deckY, wz);
-        addGuardrails(wy - 0.02);
-        return;
       }
+
+      const blockedBelow =
+        belowTrack !== undefined ||
+        (this.isPierBlockedAt ? this.isPierBlockedAt(node.gx, node.gz, node.level) : false);
+      const isCorner = (nConn || sConn) && (eConn || wConn);
+      const alongCoord = alongX ? node.gx : node.gz;
+      const isEndCap = connected.size === 1;
+      const wantPier = isCorner || isEndCap || (!blockedBelow && Math.abs(alongCoord) % 3 === 0);
+
+      let vGroup: THREE.Group;
+      if (isCorner) {
+        vGroup = createViaductPier(dropH, false, false, true);
+        vGroup.rotation.y = 0;
+        node.viaductRole = 'corner';
+      } else if (abutRotY !== null) {
+        // Place solid abutment face only against the cliff; continuous arch spans cleanly to next pier!
+        vGroup = createViaductAbutment(dropH, false);
+        vGroup.rotation.y = abutRotY;
+        node.viaductRole = 'abutment';
+      } else if (wantPier) {
+        vGroup = createViaductPier(dropH, true, Math.abs(alongCoord) % 6 === 0, false);
+        vGroup.rotation.y = axisRotY;
+        node.viaductRole = 'pier';
+      } else {
+        vGroup = createViaductDeckOnly(false);
+        vGroup.rotation.y = axisRotY;
+        node.viaductRole = 'span';
+      }
+      vGroup.position.set(wx, wy - 0.022, wz);
+      this.group.add(vGroup);
+      return;
     }
 
     // 3. FLAT TIMBER BRIDGE SECTION (level 0 / over river)
@@ -1246,6 +1356,79 @@ export class TrackNetwork {
     }
   }
 
+  private buildContinuousViaductArches(): void {
+    const faceOffset = (role: TrackNode['viaductRole']): number => {
+      if (role === 'corner') return 0.36;
+      if (role === 'abutment') return 0.44;
+      return 0.19; // 'pier' (shaftD = 0.42 -> face at 0.21, slight 0.02 tuck for watertight join)
+    };
+
+    const visited = new Set<string>();
+    const axes: { dx: number; dz: number; posKey: DirKey; negKey: DirKey; rotY: number }[] = [
+      { dx: 1, dz: 0, posKey: 'E', negKey: 'W', rotY: Math.PI / 2 },
+      { dx: 0, dz: 1, posKey: 'S', negKey: 'N', rotY: 0 },
+    ];
+
+    for (const node of this.nodes.values()) {
+      if (!node.isWater || node.level < 2 || node.viaductRole !== 'span') continue;
+      for (const axis of axes) {
+        const spanKey = `${node.gx},${node.gz},${node.level}:${axis.posKey}`;
+        if (visited.has(spanKey)) continue;
+
+        const connected = new Set(this.getConnectedDirs(node).map((d) => d.key));
+        if (!connected.has(axis.posKey) && !connected.has(axis.negKey)) continue;
+
+        // Walk backward & forward along the straight axis to find the full contiguous run of `span` tiles
+        let start = node;
+        const negDir = TRACK_DIRS.find((d) => d.key === axis.negKey)!;
+        while (true) {
+          const prev = this.getConnectedNeighbor(start, negDir);
+          if (!prev || !prev.isWater || prev.level < 2 || prev.viaductRole !== 'span') break;
+          start = prev;
+        }
+        let end = node;
+        const posDir = TRACK_DIRS.find((d) => d.key === axis.posKey)!;
+        while (true) {
+          const next = this.getConnectedNeighbor(end, posDir);
+          if (!next || !next.isWater || next.level < 2 || next.viaductRole !== 'span') break;
+          end = next;
+        }
+
+        // Mark all spans in this run as visited
+        let cur: TrackNode | null = start;
+        while (cur) {
+          visited.add(`${cur.gx},${cur.gz},${cur.level}:${axis.posKey}`);
+          if (cur === end) break;
+          cur = this.getConnectedNeighbor(cur, posDir);
+        }
+
+        // Locate flanking support nodes (`pier`, `corner`, `abutment`) on both ends
+        const leftSupport = this.getConnectedNeighbor(start, negDir);
+        const rightSupport = this.getConnectedNeighbor(end, posDir);
+
+        const sCoord = axis.dx !== 0 ? start.worldPos.x : start.worldPos.z;
+        const eCoord = axis.dx !== 0 ? end.worldPos.x : end.worldPos.z;
+
+        const leftEdge = leftSupport
+          ? (axis.dx !== 0 ? leftSupport.worldPos.x : leftSupport.worldPos.z) + faceOffset(leftSupport.viaductRole)
+          : sCoord - 0.5;
+        const rightEdge = rightSupport
+          ? (axis.dx !== 0 ? rightSupport.worldPos.x : rightSupport.worldPos.z) - faceOffset(rightSupport.viaductRole)
+          : eCoord + 0.5;
+
+        const openingLen = rightEdge - leftEdge;
+        if (openingLen < 0.35) continue;
+        const midCoord = (leftEdge + rightEdge) * 0.5;
+        const arch = createViaductContinuousArch(openingLen);
+        arch.rotation.y = axis.rotY;
+        const wx = axis.dx !== 0 ? midCoord : start.worldPos.x;
+        const wz = axis.dx !== 0 ? start.worldPos.z : midCoord;
+        arch.position.set(wx, start.worldPos.y - 0.022, wz);
+        this.group.add(arch);
+      }
+    }
+  }
+
   private clearMeshes(): void {
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
@@ -1254,7 +1437,7 @@ export class TrackNetwork {
         child.geometry.dispose();
       } else if (child instanceof THREE.Group) {
         child.traverse((sub) => {
-          if (sub instanceof THREE.Mesh) sub.geometry.dispose();
+          if (sub instanceof THREE.Mesh && !sub.userData.sharedGeo) sub.geometry.dispose();
         });
       }
     }

@@ -40,6 +40,7 @@ export class TrainSystem {
   private readonly cinePos = new THREE.Vector3();
   private readonly cineForward = new THREE.Vector3(0, 0, 1);
   private cineInTunnel = false;
+  private teleportedFlag = false;
 
   private readonly startPos = new THREE.Vector3();
   private hasStartPos = false;
@@ -133,6 +134,26 @@ export class TrainSystem {
     this.initialized = false;
   }
 
+  public reset(): void {
+    this.initialized = false;
+    this.hasStartPos = false;
+    this.trail.length = 0;
+    this.totalDist = 0;
+    this.tileDist = 0;
+    this.entryDir = null;
+    this.exitDir = null;
+    this.stationStopTimer = 0;
+    this.lastStoppedTileKey = '';
+    this.teleportedFlag = false;
+    for (const car of this.cars) {
+      car.visible = false;
+    }
+    for (const p of this.steamPuffs) {
+      p.active = false;
+      p.mesh.visible = false;
+    }
+  }
+
   public setPaused(paused: boolean): void {
     this.paused = paused;
   }
@@ -194,12 +215,16 @@ export class TrainSystem {
     pos: THREE.Vector3;
     forward: THREE.Vector3;
     inTunnel: boolean;
+    justTeleported: boolean;
   } {
+    const justTeleported = this.teleportedFlag;
+    this.teleportedFlag = false;
     return {
       ready: this.initialized && this.cars[0].visible,
       pos: this.cinePos,
       forward: this.cineForward,
       inTunnel: this.cineInTunnel,
+      justTeleported,
     };
   }
 
@@ -289,13 +314,26 @@ export class TrainSystem {
     // Re-check exit validity if tracks were edited
     if (this.exitDir) {
       const exitMeta = TRACK_DIRS.find((d) => d.key === this.exitDir)!;
-      if (!tracks.getConnectedNeighbor(curNode, exitMeta)) {
-        this.exitDir = tracks.chooseExitDir(curNode, this.entryDir)?.key ?? null;
+      const isPortalExit =
+        Boolean(curNode.portalLabel) &&
+        tracks.getEdgeDir(curNode) === this.exitDir &&
+        tracks.findPortalPartner(curNode) !== null;
+      if (!tracks.getConnectedNeighbor(curNode, exitMeta) && !isPortalExit) {
+        this.exitDir =
+          tracks.chooseExitDir(curNode, this.entryDir)?.key ??
+          (curNode.portalLabel && tracks.findPortalPartner(curNode)
+            ? tracks.getEdgeDir(curNode)
+            : null);
       }
     } else {
       const newExit = tracks.chooseExitDir(curNode, this.entryDir);
       if (newExit) {
         this.exitDir = newExit.key;
+      } else if (curNode.portalLabel && tracks.findPortalPartner(curNode)) {
+        const edgeDir = tracks.getEdgeDir(curNode);
+        if (edgeDir && edgeDir !== this.entryDir) {
+          this.exitDir = edgeDir;
+        }
       }
     }
 
@@ -386,6 +424,22 @@ export class TrainSystem {
           const exitMeta = TRACK_DIRS.find((d) => d.key === this.exitDir)!;
           const nextNode = tracks.getConnectedNeighbor(node, exitMeta);
           if (!nextNode) {
+            // Check letter-matched edge portal warp (e.g. A -> A, B -> B)
+            const partner =
+              node.portalLabel && tracks.getEdgeDir(node) === this.exitDir
+                ? tracks.findPortalPartner(node)
+                : null;
+            const partnerEdge = partner ? tracks.getEdgeDir(partner) : null;
+            if (partner && partnerEdge) {
+              this.curGx = partner.gx;
+              this.curGz = partner.gz;
+              this.curLevel = partner.level;
+              this.entryDir = partnerEdge;
+              this.exitDir = tracks.chooseExitDir(partner, this.entryDir)?.key ?? null;
+              this.tileDist = 0;
+              this.teleportedFlag = true;
+              continue;
+            }
             this.exitDir = null;
             break;
           }
@@ -393,7 +447,12 @@ export class TrainSystem {
           this.curGz = nextNode.gz;
           this.curLevel = nextNode.level;
           this.entryDir = exitMeta.opposite;
-          this.exitDir = tracks.chooseExitDir(nextNode, this.entryDir)?.key ?? null;
+          const nextExit = tracks.chooseExitDir(nextNode, this.entryDir);
+          this.exitDir =
+            nextExit?.key ??
+            (nextNode.portalLabel && tracks.findPortalPartner(nextNode)
+              ? tracks.getEdgeDir(nextNode)
+              : null);
           this.tileDist = 0;
         }
       }
@@ -618,6 +677,10 @@ export class TrainSystem {
       const b = this.trail[i];
       const a = this.trail[i - 1];
       if (targetDist >= a.cumDist && targetDist <= b.cumDist) {
+        // Avoid stretching cars across the middle of the map during a portal warp
+        if (a.pos.distanceToSquared(b.pos) > 4.0) {
+          return b;
+        }
         const span = Math.max(0.0001, b.cumDist - a.cumDist);
         const alpha = (targetDist - a.cumDist) / span;
         return {

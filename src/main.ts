@@ -14,12 +14,17 @@ import { SaveSystem } from './systems/SaveSystem';
 import { DioramaScene } from './world/DioramaScene';
 import { TREE_VARIANTS, generateTreeThumbnails } from './world/TreeAssets';
 import { LAMP_VARIANTS, generateLampThumbnails } from './world/LampAssets';
+import { DETAIL_VARIANTS, generateDetailThumbnails, type DetailVariant } from './world/DetailAssets';
 import { STRUCTURE_VARIANTS, generateStructureThumbnails } from './world/StationAssets';
+import { randomSeedString } from './world/MapGenerator';
+
+type ObjectSubCategory = 'trees' | 'lamps' | 'details';
 
 type ToolMode =
   | 'inspect'
   | 'track'
   | 'tunnel'
+  | 'portal'
   | 'cottage'
   | 'tea_house'
   | 'bakery'
@@ -36,6 +41,7 @@ type ToolMode =
   | 'lantern_iron'
   | 'lantern_garden'
   | 'lantern_harbor'
+  | DetailVariant
   | 'terrain_up'
   | 'terrain_down'
   | 'terrain_ramp'
@@ -177,8 +183,23 @@ function isLampTool(
   return tool === 'lantern' || tool.startsWith('lantern_');
 }
 
+function isDetailTool(tool: ToolMode): tool is DetailVariant {
+  return (
+    tool === 'bench_rustic' ||
+    tool === 'bench_park' ||
+    tool === 'bush_moss' ||
+    tool === 'flowers_wild' ||
+    tool === 'planter_box' ||
+    tool === 'rocks_moss' ||
+    tool === 'fence_straight' ||
+    tool === 'fence_corner' ||
+    tool === 'fence_gate' ||
+    tool === 'level_crossing'
+  );
+}
+
 function isRotatableLampTool(tool: ToolMode): boolean {
-  return isLampTool(tool) || isTreeTool(tool);
+  return isLampTool(tool) || isTreeTool(tool) || isDetailTool(tool);
 }
 
 const treeThumbs = generateTreeThumbnails(88);
@@ -194,6 +215,14 @@ for (const { id } of LAMP_VARIANTS) {
   const img = document.querySelector<HTMLImageElement>(`[data-lamp-thumb="${id}"]`);
   if (img && lampThumbs[id]) {
     img.src = lampThumbs[id];
+  }
+}
+
+const detailThumbs = generateDetailThumbnails(88);
+for (const { id } of DETAIL_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-detail-thumb="${id}"]`);
+  if (img && detailThumbs[id]) {
+    img.src = detailThumbs[id];
   }
 }
 
@@ -233,6 +262,13 @@ const postcardsCountEl = document.getElementById('postcards-count');
 const postcardModal = document.getElementById('postcard-modal');
 const postcardList = document.getElementById('postcard-list');
 const helpModal = document.getElementById('help-modal');
+const settingsModal = document.getElementById('settings-modal');
+const currentMapSizeEl = document.getElementById('current-map-size');
+const currentSeedWrapEl = document.getElementById('current-seed-wrap');
+const currentMapSeedEl = document.getElementById('current-map-seed');
+const seedInput = document.getElementById('seed-input') as HTMLInputElement | null;
+const portalBarEl = document.getElementById('portal-bar');
+let activePortalLetter = 'A';
 const toastEl = document.getElementById('cozy-toast');
 const hudEl = document.querySelector<HTMLElement>('.hud');
 const photoBarEl = document.getElementById('photo-bar');
@@ -247,14 +283,19 @@ const xrayToggleBtn = document.getElementById('xray-toggle');
 let photoMode = false;
 let xrayUserEnabled = false;
 let xrayLevel = 1;
+let buildLevelLock: number | null = null;
 let toastTimer: number | undefined;
 
 function syncXRayState(): void {
   const active = !photoMode && xrayUserEnabled;
   diorama.setTunnelXRay(active, xrayLevel);
+  diorama.setBuildLevelLock(photoMode ? null : buildLevelLock);
   xrayToggleBtn?.classList.toggle('active', xrayUserEnabled);
   document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((b) => {
-    b.classList.toggle('active', Number(b.dataset.level) === xrayLevel);
+    const val = b.dataset.level;
+    const isActive =
+      val === 'auto' ? buildLevelLock === null : buildLevelLock !== null && Number(val) === buildLevelLock;
+    b.classList.toggle('active', isActive);
   });
 }
 
@@ -522,9 +563,23 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
     } else if (!asTunnel) {
       lastPaintedTile = tile;
     }
+  } else if (activeTool === 'portal') {
+    const res = diorama.setPortalAtTile(tile, activePortalLetter);
+    if (res === 'set') {
+      batchChanged = true;
+      audio.playSwitch();
+      showToast(`Portal ${activePortalLetter} posicionado!`);
+    } else if (res === 'removed') {
+      batchChanged = true;
+      audio.playRemove();
+      showToast(`Portal ${activePortalLetter} removido`);
+    } else {
+      showToast('Clique sobre um trilho na borda do mapa.');
+    }
   } else if (
     isTreeTool(activeTool) ||
     isLampTool(activeTool) ||
+    isDetailTool(activeTool) ||
     activeTool === 'cottage' ||
     activeTool === 'tea_house' ||
     activeTool === 'bakery' ||
@@ -608,7 +663,7 @@ function updateHoveredTile(clientX: number, clientY: number): void {
   pointer.y = -(clientY / window.innerHeight) * 2 + 1;
 
   raycaster.setFromCamera(pointer, isoCamera.camera);
-  if (diorama.isXRayEnabled()) {
+  if (diorama.isXRayEnabled() || buildLevelLock !== null) {
     const rayHit = diorama.getTileHitFromRay(raycaster.ray);
     hoveredTile = rayHit?.tile ?? null;
     hoveredPoint = rayHit?.point ?? null;
@@ -628,8 +683,12 @@ function updateHoveredTile(clientX: number, clientY: number): void {
       statusHint.textContent = 'Viaduto (+1 nível) · Arraste para estender · Clique dir.: Remover';
     } else if (activeTool === 'bridge_flat') {
       statusHint.textContent = 'Ponte Plana · Arraste para estender · Clique dir.: Remover';
-    } else if (isLampTool(activeTool)) {
-      statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar · Clique dir.: Remover`;
+    } else if (activeTool === 'portal') {
+      statusHint.textContent = `Portal ${activePortalLetter}: clique em um trilho na borda para ligar ${activePortalLetter} ↔ ${activePortalLetter}`;
+    } else if (activeTool === 'level_crossing') {
+      statusHint.textContent = 'Passagem de Nível: clique sobre um trilho plano (cancelas descem com o trem!)';
+    } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
+      statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar · Clique dir.: Remover`;
     } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (hoveredTile) {
@@ -646,9 +705,12 @@ function updateHoveredTile(clientX: number, clientY: number): void {
             : diorama.hasSurfaceTrack(hoveredTile)
               ? ' · trilho'
               : '';
-        const lvlTag = diorama.isXRayEnabled()
-          ? ` · Nível ${xrayLevel === 1 ? '0' : `+${xrayLevel - 1}`}`
-          : '';
+        const lvlTag =
+          buildLevelLock !== null
+            ? ` · Plano ${buildLevelLock === 1 ? '0' : `+${buildLevelLock - 1}`}`
+            : diorama.isXRayEnabled()
+              ? ` · Nível ${xrayLevel === 1 ? '0' : `+${xrayLevel - 1}`}`
+              : '';
         statusHint.textContent = `Célula (${hoveredTile.gx}, ${hoveredTile.gz}) · ${hoveredTile.kind}${lvlTag}${propLabel} | Q/E: Girar 90°`;
       }
     } else {
@@ -671,9 +733,11 @@ const trackStrokeCreated: NonNullable<ReturnType<DioramaScene['getTileFromObject
 function isSingleTapTool(tool: ToolMode): boolean {
   return (
     tool === 'inspect' ||
+    tool === 'portal' ||
     isStructureTool(tool) ||
     isTreeTool(tool) ||
     isLampTool(tool) ||
+    isDetailTool(tool) ||
     isRampTool(tool) ||
     tool === 'terrain_up' ||
     tool === 'terrain_down'
@@ -718,6 +782,11 @@ function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFr
   } else if (picked.startsWith('tree_') || picked.startsWith('lantern_')) {
     tool = picked as ToolMode;
     category = 'objects';
+    openObjectSub = picked.startsWith('tree_') ? 'trees' : 'lamps';
+  } else if (isDetailTool(picked as ToolMode)) {
+    tool = picked as ToolMode;
+    category = 'objects';
+    openObjectSub = 'details';
   } else {
     tool = picked as ToolMode;
     category = 'structures';
@@ -1067,9 +1136,91 @@ importInput?.addEventListener('change', async () => {
   importInput.value = '';
 });
 
-document.getElementById('reset-btn')?.addEventListener('click', () => {
+function syncSettingsModalInfo(): void {
+  if (currentMapSizeEl) {
+    const sz = diorama.getGridSize();
+    currentMapSizeEl.textContent = `${sz}×${sz}`;
+  }
+  const activeSeed = diorama.getCurrentSeed();
+  if (currentSeedWrapEl && currentMapSeedEl) {
+    currentSeedWrapEl.classList.toggle('hidden', !activeSeed);
+    currentMapSeedEl.textContent = activeSeed || '—';
+  }
+  const curTheme = diorama.getTheme();
+  document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themePick === curTheme);
+  });
+}
+
+document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const theme = btn.dataset.themePick as 'valley' | 'desert' | undefined;
+    if (!theme) return;
+    diorama.setTheme(theme);
+    syncSettingsModalInfo();
+    refreshProgressAndSave();
+    showToast(theme === 'desert' ? 'Tema Deserto aplicado!' : 'Tema Vale Verde aplicado!');
+  });
+});
+
+document.getElementById('settings-btn')?.addEventListener('click', () => {
+  syncSettingsModalInfo();
+  if (seedInput && !seedInput.value.trim()) {
+    seedInput.value = diorama.getCurrentSeed() || randomSeedString();
+  }
+  settingsModal?.classList.remove('hidden');
+});
+
+document.getElementById('seed-random-btn')?.addEventListener('click', () => {
+  if (seedInput) seedInput.value = randomSeedString();
+});
+
+document.getElementById('close-settings')?.addEventListener('click', () => {
+  settingsModal?.classList.add('hidden');
+});
+
+settingsModal?.addEventListener('click', (e) => {
+  if (e.target === settingsModal) settingsModal.classList.add('hidden');
+});
+
+document.getElementById('reset-default-btn')?.addEventListener('click', () => {
   saveSystem.clear();
   window.location.reload();
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-new-map]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const sz = Number(btn.dataset.newMap) as 16 | 20 | 24;
+    const mode = (btn.dataset.mapMode as 'empty' | 'starter' | 'generative') ?? 'empty';
+    const seed =
+      mode === 'generative'
+        ? (seedInput?.value.trim() || randomSeedString())
+        : undefined;
+    if (mode === 'generative' && seedInput && seed) {
+      seedInput.value = seed;
+    }
+    diorama.createNewMap(sz, mode, seed, diorama.getTheme());
+    syncSettingsModalInfo();
+    settingsModal?.classList.add('hidden');
+    isoCamera.resetView();
+    refreshProgressAndSave();
+    showToast(
+      mode === 'generative'
+        ? `Novo vale ${sz}×${sz} criado (seed: ${seed})!`
+        : `Novo mapa ${sz}×${sz} plano criado!`,
+    );
+  });
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-portal-letter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const letter = btn.dataset.portalLetter;
+    if (!letter) return;
+    activePortalLetter = letter;
+    document.querySelectorAll<HTMLButtonElement>('[data-portal-letter]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.portalLetter === letter);
+    });
+  });
 });
 
 document.getElementById('photo-btn')?.addEventListener('click', () => {
@@ -1136,12 +1287,16 @@ document.getElementById('snap-btn')?.addEventListener('click', () => {
 });
 
 const subtoolsBar = document.getElementById('subtools-bar');
+const objectSubcatsBar = document.getElementById('object-subcats');
 const rotatePieceBtn = document.getElementById('rotate-piece-btn');
+const autoRotTreeWrap = document.getElementById('auto-rot-tree-wrap');
+const autoRotTreeInput = document.getElementById('auto-rot-tree') as HTMLInputElement | null;
 const envDrawerBtn = document.getElementById('env-drawer-btn');
 const envPanelEl = document.getElementById('env-panel');
 const camRotLeftBtn = document.getElementById('cam-rot-left');
 const camRotRightBtn = document.getElementById('cam-rot-right');
 let openCategory: CategoryKey | null = null;
+let openObjectSub: ObjectSubCategory = 'trees';
 
 function isRampTool(tool: ToolMode): boolean {
   return tool === 'terrain_ramp' || tool === 'bridge_ramp';
@@ -1165,6 +1320,9 @@ function rotateCurrentPiece(): void {
 camRotLeftBtn?.addEventListener('click', () => isoCamera.rotateStep(-1));
 camRotRightBtn?.addEventListener('click', () => isoCamera.rotateStep(1));
 rotatePieceBtn?.addEventListener('click', () => rotateCurrentPiece());
+autoRotTreeInput?.addEventListener('change', () => {
+  diorama.setAutoRotateTrees(autoRotTreeInput.checked);
+});
 envDrawerBtn?.addEventListener('click', () => {
   const isOpen = envPanelEl?.classList.toggle('open') ?? false;
   envDrawerBtn.setAttribute('aria-expanded', String(isOpen));
@@ -1190,12 +1348,14 @@ function setActiveTool(tool: ToolMode): void {
     tool === 'bridge_flat' ? 'flat' : tool === 'bridge_overpass' ? 'overpass' : null,
   );
   diorama.setStructurePreviewKind(
-    isStructureTool(tool) || isTreeTool(tool) || isLampTool(tool) ? tool : null,
+    isStructureTool(tool) || isTreeTool(tool) || isLampTool(tool) || isDetailTool(tool) ? tool : null,
   );
   rotatePieceBtn?.classList.toggle(
     'hidden',
     !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),
   );
+  autoRotTreeWrap?.classList.toggle('hidden', !isTreeTool(tool));
+  portalBarEl?.classList.toggle('hidden', tool !== 'portal');
 
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tool === tool);
@@ -1209,11 +1369,20 @@ xrayToggleBtn?.addEventListener('click', () => {
 
 document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    const lvl = Number(btn.dataset.level);
+    const raw = btn.dataset.level;
+    if (raw === 'auto') {
+      buildLevelLock = null;
+      syncXRayState();
+      showToast('Nível: Automático (superfície)');
+      return;
+    }
+    const lvl = Number(raw);
     if (!lvl) return;
     xrayLevel = lvl;
-    if (!xrayUserEnabled) xrayUserEnabled = true;
+    buildLevelLock = lvl;
+    // Do not auto-enable X-Ray transparency; show only the subtle guide plane at this height.
     syncXRayState();
+    showToast(`Plano travado no nível ${lvl === 1 ? '0' : `+${lvl - 1}`}`);
   });
 });
 
@@ -1234,11 +1403,11 @@ renderer.domElement.addEventListener(
         const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar`;
       }
-    } else if (isLampTool(activeTool)) {
+    } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
       e.preventDefault();
       diorama.rotateLamp(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
-        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
+        statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
       }
     } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       e.preventDefault();
@@ -1257,6 +1426,13 @@ function setOpenCategory(category: CategoryKey | null): void {
     b.classList.toggle('active', b.dataset.category === category);
   });
 
+  objectSubcatsBar?.classList.toggle('hidden', category !== 'objects');
+  if (category === 'objects') {
+    document.querySelectorAll<HTMLButtonElement>('#object-subcats [data-obj-sub]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.objSub === openObjectSub);
+    });
+  }
+
   if (!subtoolsBar) return;
   if (!category) {
     subtoolsBar.classList.add('hidden');
@@ -1268,7 +1444,10 @@ function setOpenCategory(category: CategoryKey | null): void {
   let currentStillInGroup = false;
 
   subtoolsBar.querySelectorAll<HTMLElement>('[data-group]').forEach((btn) => {
-    const match = btn.dataset.group === category;
+    let match = btn.dataset.group === category;
+    if (match && category === 'objects' && btn.dataset.objSub) {
+      match = btn.dataset.objSub === openObjectSub;
+    }
     btn.classList.toggle('hidden', !match);
     if (match && btn.dataset.tool) {
       const t = btn.dataset.tool as ToolMode;
@@ -1281,6 +1460,15 @@ function setOpenCategory(category: CategoryKey | null): void {
     setActiveTool(firstInGroup);
   }
 }
+
+document.querySelectorAll<HTMLButtonElement>('#object-subcats [data-obj-sub]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const sub = btn.dataset.objSub as ObjectSubCategory | undefined;
+    if (!sub) return;
+    openObjectSub = sub;
+    setOpenCategory('objects');
+  });
+});
 
 document.querySelectorAll<HTMLButtonElement>('[data-category]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -1370,6 +1558,8 @@ document.getElementById('redo-btn')?.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
     e.preventDefault();
     if (e.shiftKey) {
@@ -1387,10 +1577,10 @@ window.addEventListener('keydown', (e) => {
         const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
       }
-    } else if (isLampTool(activeTool)) {
+    } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
       diorama.rotateLamp(1);
       if (statusHint) {
-        statusHint.textContent = `Poste: ${diorama.getLampDirectionLabel()} · Scroll/R girar (45°) · clique no canto/borda`;
+        statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
       }
     } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
       diorama.rotateStructure(1);
@@ -1445,6 +1635,8 @@ window.addEventListener('keydown', (e) => {
       setCineMode(false);
     } else if (photoMode) {
       setPhotoMode(false);
+    } else if (settingsModal && !settingsModal.classList.contains('hidden')) {
+      settingsModal.classList.add('hidden');
     } else if (helpModal && !helpModal.classList.contains('hidden')) {
       helpModal.classList.add('hidden');
     } else if (postcardModal && !postcardModal.classList.contains('hidden')) {
@@ -1488,7 +1680,13 @@ renderer.setAnimationLoop(() => {
     isoCamera.update(dt);
   }
   atmosphere.update(dt);
-  diorama.update(dt, elapsed, atmosphere.getLanternStrength());
+  diorama.update(
+    dt,
+    elapsed,
+    atmosphere.getLanternStrength(),
+    snowActive,
+    rainToggle?.classList.contains('active') ?? false,
+  );
   audio.updateTrainAmbience(
     dt,
     diorama.getTrainSpeedRatio(),
@@ -1501,6 +1699,9 @@ renderer.setAnimationLoop(() => {
     if (!state.ready) {
       setCineMode(false);
     } else {
+      if (state.justTeleported) {
+        cineInitialized = false;
+      }
       const useFpv = cineManualFpv || state.inTunnel;
       cineRight.crossVectors(state.forward, worldUp).normalize();
       if (useFpv) {
