@@ -286,9 +286,7 @@ let lastPaintedTile: ReturnType<DioramaScene['getTileFromObject']> = null;
 let bridgeDragLevel: number | null = null;
 
 const statusHint = document.getElementById('status-hint');
-const scoreEl = document.getElementById('cozy-score');
 const postcardsBtn = document.getElementById('postcards-btn');
-const postcardsCountEl = document.getElementById('postcards-count');
 const postcardModal = document.getElementById('postcard-modal');
 const postcardList = document.getElementById('postcard-list');
 const helpModal = document.getElementById('help-modal');
@@ -529,10 +527,6 @@ function refreshProgressAndSave(shouldSave = true): void {
   };
   const newlyUnlocked = cozy.evaluate(stats);
 
-  if (scoreEl) scoreEl.textContent = `✦ ${cozy.getScore()}`;
-  if (postcardsCountEl) {
-    postcardsCountEl.textContent = `${cozy.getUnlockedIds().length}/${POSTCARDS.length}`;
-  }
   if (newlyUnlocked.length > 0) {
     showToast(`Novo Postal: "${newlyUnlocked[0].title}"!`);
     renderPostcardModal();
@@ -744,7 +738,7 @@ function updateHoveredTile(clientX: number, clientY: number): void {
     hoveredPoint = rayHit?.point ?? null;
   } else {
     const hits = raycaster.intersectObjects(diorama.getRaycastTargets(), false);
-    hoveredTile = hits.length > 0 ? diorama.getTileFromObject(hits[0].object) : null;
+    hoveredTile = hits.length > 0 ? diorama.getTileFromObject(hits[0].object, hits[0].instanceId) : null;
     hoveredPoint = hits.length > 0 ? hits[0].point : null;
   }
   diorama.setHoveredTile(hoveredTile, hoveredPoint);
@@ -797,6 +791,7 @@ function updateHoveredTile(clientX: number, clientY: number): void {
 }
 
 let rightDownPos: { x: number; y: number } | null = null;
+let leftTerrainDownPos: { x: number; y: number } | null = null;
 let lastPointerWasTouch = false;
 let pendingTouchTap: {
   x: number;
@@ -952,6 +947,11 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       diorama.commitEditBatch(opened);
       return;
     }
+    if (activeTool === 'terrain_up' || activeTool === 'terrain_down') {
+      // Mirror right-click logic: record down position and sculpt (+1) only on a short click on pointerup
+      leftTerrainDownPos = { x: e.clientX, y: e.clientY };
+      return;
+    }
     startPaintOnTile(hoveredTile);
   }
 });
@@ -1056,6 +1056,26 @@ window.addEventListener('pointerup', (e) => {
     }
   }
   clearPendingTouch();
+  // Short left-click on terrain tools raises (+1); left-drag pans the camera without sculpting
+  if (e.button === 0 && leftTerrainDownPos && !photoMode) {
+    const moved = Math.hypot(
+      e.clientX - leftTerrainDownPos.x,
+      e.clientY - leftTerrainDownPos.y,
+    );
+    leftTerrainDownPos = null;
+    if (moved < 6 && (activeTool === 'terrain_up' || activeTool === 'terrain_down')) {
+      updateHoveredTile(e.clientX, e.clientY);
+      if (hoveredTile) {
+        diorama.beginEditBatch();
+        const raised = diorama.sculptTerrain(hoveredTile, 1);
+        diorama.commitEditBatch(raised);
+        if (raised) {
+          audio.playPlaceProp();
+          refreshProgressAndSave();
+        }
+      }
+    }
+  }
   // Short right-click deletes the hovered item (right-drag continues panning the camera)
   if (e.button === 2 && rightDownPos && !photoMode) {
     const moved = Math.hypot(e.clientX - rightDownPos.x, e.clientY - rightDownPos.y);
@@ -1430,7 +1450,9 @@ envDrawerBtn?.addEventListener('click', () => {
 
 function setActiveTool(tool: ToolMode): void {
   activeTool = tool;
-  isoCamera.setLeftDragPan(tool === 'inspect');
+  isoCamera.setLeftDragPan(
+    tool === 'inspect' || tool === 'terrain_up' || tool === 'terrain_down',
+  );
   isoCamera.setTouchSinglePan(isSingleTapTool(tool));
   isoCamera.setWheelZoom(
     !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),

@@ -168,7 +168,7 @@ const LAMP_SCALE: Record<LampVariant, number> = {
 
 export function createLampVariantMesh(variant: LampVariant): {
   group: THREE.Group;
-  light: THREE.PointLight;
+  lightOffset: THREE.Vector3;
   glowMat: THREE.MeshStandardMaterial;
 } {
   let template = templateCache.get(variant);
@@ -180,7 +180,8 @@ export function createLampVariantMesh(variant: LampVariant): {
   // Outer wrapper stays at scale=1 so DioramaScene pop-in animations preserve LAMP_SCALE
   const group = new THREE.Group();
   const inner = new THREE.Group();
-  inner.scale.setScalar(LAMP_SCALE[variant]);
+  const s = LAMP_SCALE[variant];
+  inner.scale.setScalar(s);
   group.add(inner);
 
   for (const part of template.parts) {
@@ -201,12 +202,13 @@ export function createLampVariantMesh(variant: LampVariant): {
   glowMesh.userData.sharedGeo = true;
   inner.add(glowMesh);
 
-  const light = new THREE.PointLight(0xffb85c, 1.35, 3.8, 1.6);
-  light.position.set(template.lightPos[0], template.lightPos[1], template.lightPos[2]);
-  light.visible = false;
-  inner.add(light);
+  const lightOffset = new THREE.Vector3(
+    template.lightPos[0] * s,
+    template.lightPos[1] * s,
+    template.lightPos[2] * s,
+  );
 
-  return { group, light, glowMat };
+  return { group, lightOffset, glowMat };
 }
 
 /**
@@ -233,8 +235,7 @@ export function generateLampThumbnails(size = 88): Record<LampVariant, string> {
   cam.lookAt(0, 0.27, 0);
 
   for (const { id } of LAMP_VARIANTS) {
-    const { group, light, glowMat } = createLampVariantMesh(id);
-    group.children[0]?.remove(light);
+    const { group, glowMat } = createLampVariantMesh(id);
     glowMat.emissiveIntensity = 0.95;
     const baseGeo = new THREE.CylinderGeometry(0.22, 0.24, 0.04, 8);
     const baseMat = new THREE.MeshStandardMaterial({ color: 0x8cb86f, roughness: 0.9, flatShading: true });

@@ -276,14 +276,6 @@ canvas:active {
   display: none !important;
 }
 
-.score-badge {
-  font-size: 0.76rem;
-  font-weight: 700;
-  color: var(--accent);
-  padding: 2px 4px;
-  text-align: center;
-}
-
 .vertical-pill {
   flex-direction: column;
   align-items: stretch;
@@ -302,10 +294,6 @@ canvas:active {
   align-items: stretch;
   padding: 8px 7px;
   transition: width 0.2s ease, padding 0.2s ease;
-}
-
-.icon-rail .score-badge {
-  align-self: center;
 }
 
 .icon-rail .icon-btn {

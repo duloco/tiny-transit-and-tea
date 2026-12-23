@@ -577,7 +577,7 @@ let cachedFootbridgeGeo: THREE.BufferGeometry | null = null;
 export function createFootbridgeMesh(): {
   group: THREE.Group;
   glowMat: THREE.MeshStandardMaterial;
-  light: THREE.PointLight;
+  lightOffset: THREE.Vector3;
 } {
   const halfSpan = 0.5;
   const archHeight = 0.145;
@@ -702,12 +702,9 @@ export function createFootbridgeMesh(): {
   bulb.userData.sharedGeo = true;
   group.add(bulb);
 
-  const light = new THREE.PointLight(0xffb860, 0, 1.8);
-  light.position.copy(bulb.position);
-  light.visible = false;
-  group.add(light);
+  const lightOffset = bulb.position.clone();
 
-  return { group, glowMat, light };
+  return { group, glowMat, lightOffset };
 }
 
 export function createDetailVariantMesh(variant: DetailVariant): THREE.Group {
