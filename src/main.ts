@@ -81,6 +81,7 @@ const cineDesiredPos = new THREE.Vector3();
 const cineDesiredLook = new THREE.Vector3();
 const cineRight = new THREE.Vector3();
 const cineFocusTarget = new THREE.Vector3();
+const cineSmoothForward = new THREE.Vector3(0, 0, 1);
 const worldUp = new THREE.Vector3(0, 1, 0);
 let cineMode = false;
 let cineSide: 1 | -1 = 1;
@@ -378,6 +379,8 @@ function setCineMode(enabled: boolean): void {
     cineDragPointerId = null;
     cineManualFpv = false;
     cineFpvBtn?.classList.remove('active');
+    diorama.setTunnelFpvCutout(false);
+    diorama.setLeadCarHidden(false);
     isoCamera.setLeftDragPan(activeTool === 'inspect');
     isoCamera.setWheelZoom(
       !isRampTool(activeTool) && !isStructureTool(activeTool) && !isRotatableLampTool(activeTool),
@@ -591,34 +594,34 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       batchChanged = true;
       audio.playPlaceProp();
     }
-  } else if (activeTool === 'terrain_up') {
-    if (diorama.sculptTerrain(tile, 1)) {
+  } else if (activeTool === 'terrain_up' || activeTool === 'terrain_down') {
+    // On desktop mouse, left-click raises (+1) and short right-click lowers (-1).
+    // On touch/mobile, keep each dedicated button doing its own action.
+    const delta: 1 | -1 =
+      activeTool === 'terrain_down' && lastPointerWasTouch ? -1 : 1;
+    if (diorama.sculptTerrain(tile, delta)) {
       batchChanged = true;
-      audio.playPlaceProp();
-    }
-  } else if (activeTool === 'terrain_down') {
-    if (diorama.sculptTerrain(tile, -1)) {
-      batchChanged = true;
-      audio.playRemove();
+      if (delta === 1) audio.playPlaceProp();
+      else audio.playRemove();
     }
   } else if (activeTool === 'terrain_ramp') {
     if (diorama.placeManualRamp(tile)) {
       batchChanged = true;
       audio.playPlaceProp();
     }
-  } else if (activeTool === 'bridge_flat') {
-    if (!lastPaintedTile || lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz) {
-      const placedLvl = diorama.placeBridgeFlat(tile, bridgeDragLevel ?? undefined);
-      if (placedLvl !== null) {
-        bridgeDragLevel = placedLvl;
-        batchChanged = true;
-        audio.playPlaceTrack();
+  } else if (activeTool === 'bridge_flat' || activeTool === 'bridge_overpass') {
+    if (!lastPaintedTile) {
+      // Starting a drag on an existing bridge/viaduct locks to its level (e.g. +3 stays +3!)
+      const existingLvl = diorama.getTopBridgeLevelAt(tile);
+      if (existingLvl !== null) {
+        bridgeDragLevel = existingLvl;
       }
-      lastPaintedTile = tile;
     }
-  } else if (activeTool === 'bridge_overpass') {
     if (!lastPaintedTile || lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz) {
-      const placedLvl = diorama.placeBridgeOverpass(tile, bridgeDragLevel ?? undefined);
+      const placedLvl =
+        activeTool === 'bridge_overpass'
+          ? diorama.placeBridgeOverpass(tile, bridgeDragLevel ?? undefined)
+          : diorama.placeBridgeFlat(tile, bridgeDragLevel ?? undefined);
       if (placedLvl !== null) {
         bridgeDragLevel = placedLvl;
         batchChanged = true;
@@ -679,10 +682,8 @@ function updateHoveredTile(clientX: number, clientY: number): void {
       statusHint.textContent = `Rampa (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (activeTool === 'bridge_ramp') {
       statusHint.textContent = `Rampa de Ponte (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
-    } else if (activeTool === 'bridge_overpass') {
-      statusHint.textContent = 'Viaduto (+1 nível) · Arraste para estender · Clique dir.: Remover';
-    } else if (activeTool === 'bridge_flat') {
-      statusHint.textContent = 'Ponte Plana · Arraste para estender · Clique dir.: Remover';
+    } else if (activeTool === 'bridge_flat' || activeTool === 'bridge_overpass') {
+      statusHint.textContent = 'Ponte / Viaduto · 0: Madeira · +1+: Pedra em arco · Arraste para estender · Clique dir.: Remover';
     } else if (activeTool === 'portal') {
       statusHint.textContent = `Portal ${activePortalLetter}: clique em um trilho na borda para ligar ${activePortalLetter} ↔ ${activePortalLetter}`;
     } else if (activeTool === 'level_crossing') {
@@ -720,6 +721,7 @@ function updateHoveredTile(clientX: number, clientY: number): void {
 }
 
 let rightDownPos: { x: number; y: number } | null = null;
+let lastPointerWasTouch = false;
 let pendingTouchTap: {
   x: number;
   y: number;
@@ -807,6 +809,7 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     return;
   }
   if (photoMode) return;
+  lastPointerWasTouch = e.pointerType === 'touch';
   if (e.button === 2) {
     rightDownPos = { x: e.clientX, y: e.clientY };
     return;
@@ -975,12 +978,23 @@ window.addEventListener('pointerup', (e) => {
     if (moved < 6) {
       updateHoveredTile(e.clientX, e.clientY);
       if (hoveredTile) {
-        diorama.beginEditBatch();
-        const removed = diorama.removeProp(hoveredTile, hoveredPoint ?? undefined);
-        diorama.commitEditBatch(removed);
-        if (removed) {
-          audio.playRemove();
-          refreshProgressAndSave();
+        if (activeTool === 'terrain_up' || activeTool === 'terrain_down') {
+          // Short right-click lowers terrain (-1) without conflicting with right-drag pan
+          diorama.beginEditBatch();
+          const lowered = diorama.sculptTerrain(hoveredTile, -1);
+          diorama.commitEditBatch(lowered);
+          if (lowered) {
+            audio.playRemove();
+            refreshProgressAndSave();
+          }
+        } else {
+          diorama.beginEditBatch();
+          const removed = diorama.removeProp(hoveredTile, hoveredPoint ?? undefined);
+          diorama.commitEditBatch(removed);
+          if (removed) {
+            audio.playRemove();
+            refreshProgressAndSave();
+          }
         }
       }
     }
@@ -1597,6 +1611,8 @@ window.addEventListener('keydown', (e) => {
   } else if (cineMode && (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
     cineManualFpv = false;
     cineFpvBtn?.classList.remove('active');
+    diorama.setTunnelFpvCutout(false);
+    diorama.setLeadCarHidden(false);
     cineSide = cineSide === 1 ? -1 : 1;
     cineYawOffset += e.code === 'KeyQ' || e.code === 'ArrowLeft' ? -Math.PI : Math.PI;
   } else if (cineMode && e.code === 'KeyH') {
@@ -1703,35 +1719,49 @@ renderer.setAnimationLoop(() => {
         cineInitialized = false;
       }
       const useFpv = cineManualFpv || state.inTunnel;
-      cineRight.crossVectors(state.forward, worldUp).normalize();
+      diorama.setTunnelFpvCutout(state.inTunnel);
+      diorama.setLeadCarHidden(useFpv);
+
+      if (!cineInitialized) {
+        cineSmoothForward.copy(state.forward);
+      } else if (useFpv) {
+        cineSmoothForward.lerp(state.forward, 1 - Math.exp(-5.0 * dt)).normalize();
+      } else {
+        // Heavily damped forward basis in 3rd-person so tight curves don't whip the camera (no motion sickness)
+        cineSmoothForward.lerp(state.forward, 1 - Math.exp(-1.2 * dt)).normalize();
+      }
+
       if (useFpv) {
-        // First-person cab/boiler view looking down the track (auto-engaged inside tunnels)
+        // First-person cab/boiler view looking down the track (lowered midway between wheels and roof in tunnels)
+        const camH = state.inTunnel ? 0.23 : 0.36;
+        const lookH = state.inTunnel ? 0.19 : 0.22;
         cineDesiredPos
           .copy(state.pos)
-          .addScaledVector(state.forward, 0.48)
-          .addScaledVector(worldUp, 0.40);
+          .addScaledVector(state.forward, 0.42)
+          .addScaledVector(worldUp, camH);
         cineDesiredLook
           .copy(state.pos)
           .addScaledVector(state.forward, 3.2)
-          .addScaledVector(worldUp, 0.22);
+          .addScaledVector(worldUp, lookH);
       } else {
-        // Third-person orbitable tracking shot around the locomotive
+        // Third-person orbitable tracking shot around the locomotive using smoothed heading
+        cineRight.crossVectors(cineSmoothForward, worldUp).normalize();
         const horiz = Math.cos(cinePitch) * cineDistance;
-        const vert = Math.sin(cinePitch) * cineDistance + 0.30;
+        const vert = Math.sin(cinePitch) * cineDistance + 0.3;
         const cosY = Math.cos(cineYawOffset);
         const sinY = Math.sin(cineYawOffset);
         cineDesiredPos
           .copy(state.pos)
           .addScaledVector(cineRight, cosY * horiz)
-          .addScaledVector(state.forward, sinY * horiz + 0.12)
+          .addScaledVector(cineSmoothForward, sinY * horiz + 0.12)
           .addScaledVector(worldUp, vert);
         // Prevent camera from clipping below terrain, water, hills, ramps or snow summits
         const groundY = diorama.getGroundHeightAt(cineDesiredPos.x, cineDesiredPos.z);
-        cineDesiredPos.y = Math.max(cineDesiredPos.y, groundY + 0.30);
+        cineDesiredPos.y = Math.max(cineDesiredPos.y, groundY + 0.3);
 
         cineDesiredLook
           .copy(state.pos)
-          .addScaledVector(state.forward, 0.75)
+          .addScaledVector(cineSmoothForward, 0.55)
           .addScaledVector(worldUp, 0.28);
       }
       if (!cineInitialized) {
@@ -1739,9 +1769,19 @@ renderer.setAnimationLoop(() => {
         cineLook.copy(cineDesiredLook);
         cineInitialized = true;
       } else {
-        const damp = 1 - Math.exp(-(useFpv ? 7.5 : 5.5) * dt);
+        const damp = 1 - Math.exp(-(useFpv ? 6.5 : 3.2) * dt);
         cinePos.lerp(cineDesiredPos, damp);
         cineLook.lerp(cineDesiredLook, damp);
+      }
+      // Smoothly widen FOV inside tunnels so curves and brick arches are clearly visible
+      const targetFov = useFpv && state.inTunnel ? 68 : useFpv ? 56 : 48;
+      if (Math.abs(cineCamera.fov - targetFov) > 0.05) {
+        cineCamera.fov = THREE.MathUtils.lerp(
+          cineCamera.fov,
+          targetFov,
+          1 - Math.exp(-5.0 * dt),
+        );
+        cineCamera.updateProjectionMatrix();
       }
       if (!useFpv) {
         const clampedY = diorama.getGroundHeightAt(cinePos.x, cinePos.z) + 0.26;

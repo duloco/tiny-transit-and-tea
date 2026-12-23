@@ -66,6 +66,19 @@ export class TrainSystem {
   private whistlePuffCooldown = 0;
   private stationStopTimer = 0;
   private lastStoppedTileKey = '';
+  private leadCarHidden = false;
+
+  public setLeadCarHidden(hidden: boolean): void {
+    if (this.leadCarHidden === hidden) return;
+    this.leadCarHidden = hidden;
+    const isBullet = this.trainStyle === 'shinkansen';
+    if (this.steamCars[0]) {
+      this.steamCars[0].visible = !hidden && !isBullet;
+    }
+    if (this.shinkansenCars[0]) {
+      this.shinkansenCars[0].visible = !hidden && isBullet;
+    }
+  }
 
   constructor(parent: THREE.Group) {
     parent.add(this.group);
@@ -187,8 +200,9 @@ export class TrainSystem {
     const isBullet = style === 'shinkansen';
     for (let i = 0; i < this.cars.length; i++) {
       const steamPart = this.steamCars[i];
-      if (steamPart) steamPart.visible = !isBullet;
-      this.shinkansenCars[i].visible = isBullet;
+      const hideLead = i === 0 && this.leadCarHidden;
+      if (steamPart) steamPart.visible = !isBullet && !hideLead;
+      this.shinkansenCars[i].visible = isBullet && !hideLead;
       if (this.initialized) {
         this.cars[i].visible = isBullet || steamPart !== null;
       }

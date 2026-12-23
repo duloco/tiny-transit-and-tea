@@ -39,7 +39,7 @@ export interface TrackNode {
   rampDir: [number, number] | null;
   rampSpan: number; // height difference (e.g. 0.56)
   switchBranch: boolean;
-  viaductRole?: 'pier' | 'span' | 'corner' | 'abutment';
+  viaductRole?: 'pier' | 'span' | 'corner' | 'abutment' | 'open';
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -97,6 +97,12 @@ export class TrackNetwork {
   });
   private readonly portalDarkMat = new THREE.MeshBasicMaterial({
     color: 0x1a1614,
+  });
+  private readonly portalLiningMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3734,
+    roughness: 0.94,
+    flatShading: true,
+    side: THREE.DoubleSide,
   });
 
   private readonly switchIndicator = new THREE.Group();
@@ -632,6 +638,7 @@ export class TrackNetwork {
     const ironGeos: THREE.BufferGeometry[] = [];
     const glowGeos: THREE.BufferGeometry[] = [];
     const darkGeos: THREE.BufferGeometry[] = [];
+    const liningGeos: THREE.BufferGeometry[] = [];
     const fadeStoneGeos: THREE.BufferGeometry[] = [];
     const fadeWoodGeos: THREE.BufferGeometry[] = [];
     const fadeBrickGeos: THREE.BufferGeometry[] = [];
@@ -662,6 +669,10 @@ export class TrackNetwork {
           glowGeos,
           darkGeos,
         );
+        // Interior arched tunnel lining for 1st-person cinematic view (hidden during X-Ray for clarity)
+        if (!this.xrayEnabled) {
+          this.collectTunnelInteriorGeometries(node, liningGeos, brickGeos);
+        }
       }
       this.buildTileTrack(
         node,
@@ -711,6 +722,7 @@ export class TrackNetwork {
     this.addMergedGroup(ironGeos, this.portalIronMat, false, false);
     this.addMergedGroup(glowGeos, this.portalGlowMat, false, false);
     this.addMergedGroup(darkGeos, this.portalDarkMat, false, false);
+    this.addMergedGroup(liningGeos, this.portalLiningMat, false, false);
     this.addMergedGroup(fadeStoneGeos, this.xrayViaductStoneMat, false, false);
     this.addMergedGroup(fadeWoodGeos, this.xrayViaductWoodMat, false, false);
     this.addMergedGroup(fadeBrickGeos, this.xrayViaductBrickMat, false, false);
@@ -1156,6 +1168,153 @@ export class TrackNetwork {
     }
   }
 
+  private collectTunnelInteriorGeometries(
+    node: TrackNode,
+    liningGeos: THREE.BufferGeometry[],
+    brickGeos: THREE.BufferGeometry[],
+  ): void {
+    const baseSurfaceY = node.worldPos.y - 0.025;
+    const wx = node.worldPos.x;
+    const wz = node.worldPos.z;
+    const openSet = new Set<DirKey>(node.tunnelOpenDirs ?? []);
+    const connectedDirs = this.getConnectedDirs(node);
+    for (const d of connectedDirs) {
+      openSet.add(d.key);
+    }
+
+    const pushL = (
+      list: THREE.BufferGeometry[],
+      geo: THREE.BufferGeometry,
+      lx: number,
+      ly: number,
+      lz: number,
+      rx = 0,
+      ry = 0,
+    ): void => {
+      if (rx !== 0) geo.rotateX(rx);
+      if (ry !== 0) geo.rotateY(ry);
+      geo.translate(wx + lx, baseSurfaceY + ly, wz + lz);
+      list.push(geo);
+    };
+
+    const isStraightNS =
+      openSet.size === 2 && openSet.has('N') && openSet.has('S');
+    const isStraightEW =
+      openSet.size === 2 && openSet.has('E') && openSet.has('W');
+
+    // Solid dark stone/ballast floor beneath the sleepers for EVERY tunnel tile
+    pushL(
+      liningGeos,
+      new THREE.PlaneGeometry(1.06, 1.06),
+      0,
+      -0.004,
+      0,
+      -Math.PI / 2,
+    );
+
+    if (isStraightNS || isStraightEW) {
+      const rotY = isStraightEW ? Math.PI / 2 : 0;
+      const archR = 0.24;
+      const springY = 0.28;
+      const len = 1.04; // Slight overlap eliminates hairline seams between consecutive tunnel segments
+
+      // Open-ended half-cylinder barrel vault (curved roof inside tunnel)
+      const vault = new THREE.CylinderGeometry(
+        archR,
+        archR,
+        len,
+        10,
+        1,
+        true,
+        -Math.PI / 2,
+        Math.PI,
+      );
+      vault.rotateX(-Math.PI / 2);
+      if (rotY !== 0) vault.rotateY(rotY);
+      vault.translate(wx, baseSurfaceY + springY, wz);
+      liningGeos.push(vault);
+
+      // Left and right vertical side walls beneath the arch springline
+      for (const sx of [-archR, archR]) {
+        const wall = new THREE.PlaneGeometry(len, springY + 0.02);
+        wall.rotateY(Math.PI / 2);
+        wall.translate(sx, springY * 0.5, 0);
+        if (rotY !== 0) wall.rotateY(rotY);
+        wall.translate(wx, baseSurfaceY, wz);
+        liningGeos.push(wall);
+      }
+
+      // Two subtle brick arch ribs per tile so the 1st-person headlight gives a great sense of speed
+      for (const rz of [-0.32, 0.32]) {
+        const rib = new THREE.TorusGeometry(archR - 0.012, 0.022, 4, 9, Math.PI);
+        rib.translate(0, springY, rz);
+        if (rotY !== 0) rib.rotateY(rotY);
+        rib.translate(wx, baseSurfaceY, wz);
+        brickGeos.push(rib);
+      }
+      return;
+    }
+
+    // Curves, T-junctions, + crossings & dead-ends:
+    // Sealed dark-stone chamber (0.52 half-width overlaps neighbors to prevent sky/green slivers),
+    // with walls on closed sides and brick arch ribs framing every open doorway!
+    const chamberHalf = 0.52;
+    const ceilY = 0.525;
+    pushL(
+      liningGeos,
+      new THREE.PlaneGeometry(chamberHalf * 2, chamberHalf * 2),
+      0,
+      ceilY,
+      0,
+      Math.PI / 2,
+    );
+
+    const archR = 0.24;
+    const springY = 0.28;
+    for (const d of TRACK_DIRS) {
+      const wallRotY = Math.atan2(d.dx, d.dz);
+      if (openSet.has(d.key)) {
+        // Closed spandrel collar around the open arch so straight vaults never show sky gaps!
+        const spandrel = new THREE.Shape();
+        spandrel.moveTo(-chamberHalf, 0);
+        spandrel.lineTo(-chamberHalf, ceilY);
+        spandrel.lineTo(chamberHalf, ceilY);
+        spandrel.lineTo(chamberHalf, 0);
+        spandrel.lineTo(archR, 0);
+        spandrel.lineTo(archR, springY);
+        spandrel.absarc(0, springY, archR, 0, Math.PI, false);
+        spandrel.lineTo(-archR, 0);
+        spandrel.closePath();
+        const sGeo = new THREE.ShapeGeometry(spandrel, 10);
+        pushL(
+          liningGeos,
+          sGeo,
+          d.dx * 0.495,
+          0,
+          d.dz * 0.495,
+          0,
+          wallRotY,
+        );
+        // Brick arch rib framing this curve/junction exit cleanly
+        const rib = new THREE.TorusGeometry(archR - 0.01, 0.022, 4, 9, Math.PI);
+        rib.translate(0, springY, 0);
+        rib.rotateY(wallRotY);
+        rib.translate(wx + d.dx * 0.47, baseSurfaceY, wz + d.dz * 0.47);
+        brickGeos.push(rib);
+      } else {
+        pushL(
+          liningGeos,
+          new THREE.PlaneGeometry(chamberHalf * 2, ceilY + 0.02),
+          d.dx * chamberHalf,
+          ceilY * 0.5,
+          d.dz * chamberHalf,
+          0,
+          wallRotY,
+        );
+      }
+    }
+  }
+
   private collectBridgeGeometries(
     node: TrackNode,
     bridgeGeos: THREE.BufferGeometry[],
@@ -1216,17 +1375,17 @@ export class TrackNetwork {
       // Inclined timber deck flush under the sloped rails
       addLocal(bridgeGeos, new THREE.BoxGeometry(0.92, 0.075, len), 0, deckY, 0, -pitch);
 
-      // Stepped stone abutment underneath (reaches cleanly down to ground/riverbed)
+      // Stepped stone abutment underneath (kept cleanly below the inclined deck)
       const groundBase = 0.08;
       for (let k = 0; k < 4; k++) {
         const lz = -0.36 + k * 0.24;
-        const deckAtZ = wy - 0.08 + lz * node.rampSpan;
-        const h = Math.max(0.14, deckAtZ - groundBase);
+        const deckAtZ = wy - 0.13 + lz * node.rampSpan;
+        const h = Math.max(0.12, deckAtZ - groundBase);
         addLocal(stoneGeos, new THREE.BoxGeometry(0.76, h, 0.23), 0, groundBase + h / 2, lz);
       }
-      // Tall stone pilaster on the uphill end
-      const highTop = wy - 0.06 + 0.44 * node.rampSpan;
-      const highH = Math.max(0.2, highTop - groundBase);
+      // Tall stone pilaster on the uphill end (tucked beneath deck bottom so it never pokes through sleepers)
+      const highTop = wy - 0.12 + 0.44 * node.rampSpan;
+      const highH = Math.max(0.18, highTop - groundBase);
       addLocal(stoneLightGeos, new THREE.BoxGeometry(0.84, highH, 0.1), 0, groundBase + highH / 2, 0.44);
 
       // Inclined wooden guardrails along both sides
@@ -1267,7 +1426,15 @@ export class TrackNetwork {
     //    - Lanterns appear ONLY on piers (clean, classic silhouette).
     //    - Continuous arch vaults are spanned across the exact gap between piers below in `buildContinuousViaductArches`.
     if (node.level >= 2) {
-      const belowTrack = this.getNodeAt(node.gx, node.gz, node.level - 1);
+      // Find any lower non-tunnel track/bridge passing underneath (not just level - 1)
+      let belowTrack: TrackNode | undefined;
+      for (let lvl = node.level - 1; lvl >= 1; lvl--) {
+        const cand = this.getNodeAt(node.gx, node.gz, lvl);
+        if (cand && !cand.isTunnel) {
+          belowTrack = cand;
+          break;
+        }
+      }
       const terrainY = this.getGroundYAt ? this.getGroundYAt(node.gx, node.gz) : 0.14;
       const dropH = Math.max(0.58, wy - terrainY);
 
@@ -1301,20 +1468,84 @@ export class TrackNetwork {
       const isEndCap = connected.size === 1;
       const wantPier = isCorner || isEndCap || (!blockedBelow && Math.abs(alongCoord) % 3 === 0);
 
+      // Determine whether a track passes underneath (`belowTrack`) OR approaches straight into this pier
+      let underpassRotY: number | undefined;
+      if (belowTrack) {
+        const belowDirs = TRACK_DIRS.filter(
+          (d) => this.getConnectedNeighbor(belowTrack, d) !== null,
+        );
+        const alongZ =
+          belowDirs.length === 0 ||
+          belowDirs.some((d) => Math.abs(d.dz) > Math.abs(d.dx));
+        underpassRotY = alongZ ? 0 : Math.PI / 2;
+      } else {
+        // Also open the pier when a lower-level track on a neighboring tile points directly at this tile
+        for (const d of TRACK_DIRS) {
+          if (connected.has(d.key)) continue;
+          const nbX = node.gx + d.dx;
+          const nbZ = node.gz + d.dz;
+          for (let lvl = node.level - 1; lvl >= 1; lvl--) {
+            const nbTrack = this.getNodeAt(nbX, nbZ, lvl);
+            if (!nbTrack || nbTrack.isTunnel) continue;
+            const nbDirs = this.getConnectedDirs(nbTrack);
+            // Open if neighbor is a straight stub pointing toward us (or single dead-end pointing away)
+            const alignedWithUs =
+              nbDirs.length === 0 ||
+              nbDirs.some((nd) => Math.abs(nd.dx) === Math.abs(d.dx) && Math.abs(nd.dz) === Math.abs(d.dz));
+            if (alignedWithUs) {
+              underpassRotY = Math.abs(d.dz) > Math.abs(d.dx) ? 0 : Math.PI / 2;
+              break;
+            }
+          }
+          if (underpassRotY !== undefined) break;
+        }
+      }
+
+      // Hide tall deck lanterns if another bridge/viaduct sits overhead (prevents clipping)
+      let hasDeckAbove = false;
+      for (let lvl = node.level + 1; lvl <= 6; lvl++) {
+        const above = this.getNodeAt(node.gx, node.gz, lvl);
+        if (above && !above.isTunnel) {
+          hasDeckAbove = true;
+          break;
+        }
+      }
+
       let vGroup: THREE.Group;
       if (isCorner) {
-        vGroup = createViaductPier(dropH, false, false, true);
+        const openEdgeDirs = TRACK_DIRS.filter((d) => !connected.has(d.key)).map((d) => ({
+          dx: d.dx,
+          dz: d.dz,
+        }));
+        vGroup = createViaductPier(
+          dropH,
+          !hasDeckAbove,
+          false,
+          true,
+          openEdgeDirs,
+          underpassRotY,
+        );
         vGroup.rotation.y = 0;
         node.viaductRole = 'corner';
       } else if (abutRotY !== null) {
-        // Place solid abutment face only against the cliff; continuous arch spans cleanly to next pier!
-        vGroup = createViaductAbutment(dropH, false);
+        // Solid cliff buttress aligned to pier collar (or 4 open columns if a track crosses under)
+        const isOpen = belowTrack !== undefined || underpassRotY !== undefined;
+        vGroup = createViaductAbutment(dropH, false, isOpen);
         vGroup.rotation.y = abutRotY;
-        node.viaductRole = 'abutment';
+        node.viaductRole = isOpen ? 'open' : 'abutment';
       } else if (wantPier) {
-        vGroup = createViaductPier(dropH, true, Math.abs(alongCoord) % 6 === 0, false);
+        const localUnderpassRotY =
+          underpassRotY !== undefined ? underpassRotY - axisRotY : undefined;
+        vGroup = createViaductPier(
+          dropH,
+          !hasDeckAbove,
+          Math.abs(alongCoord) % 6 === 0,
+          false,
+          undefined,
+          localUnderpassRotY,
+        );
         vGroup.rotation.y = axisRotY;
-        node.viaductRole = 'pier';
+        node.viaductRole = underpassRotY !== undefined ? 'open' : 'pier';
       } else {
         vGroup = createViaductDeckOnly(false);
         vGroup.rotation.y = axisRotY;
@@ -1357,9 +1588,10 @@ export class TrackNetwork {
   }
 
   private buildContinuousViaductArches(): void {
-    const faceOffset = (role: TrackNode['viaductRole']): number => {
-      if (role === 'corner') return 0.36;
-      if (role === 'abutment') return 0.44;
+    const faceOffset = (support: TrackNode | null): number => {
+      if (support?.rampDir) return 0.5; // Stop cleanly at the ramp joint (never invade ramp!)
+      if (support?.viaductRole === 'corner' || support?.viaductRole === 'open') return 0.36;
+      if (support?.viaductRole === 'abutment') return 0.19; // Matches flat springer face at z = +0.21
       return 0.19; // 'pier' (shaftD = 0.42 -> face at 0.21, slight 0.02 tuck for watertight join)
     };
 
@@ -1410,10 +1642,10 @@ export class TrackNetwork {
         const eCoord = axis.dx !== 0 ? end.worldPos.x : end.worldPos.z;
 
         const leftEdge = leftSupport
-          ? (axis.dx !== 0 ? leftSupport.worldPos.x : leftSupport.worldPos.z) + faceOffset(leftSupport.viaductRole)
+          ? (axis.dx !== 0 ? leftSupport.worldPos.x : leftSupport.worldPos.z) + faceOffset(leftSupport)
           : sCoord - 0.5;
         const rightEdge = rightSupport
-          ? (axis.dx !== 0 ? rightSupport.worldPos.x : rightSupport.worldPos.z) - faceOffset(rightSupport.viaductRole)
+          ? (axis.dx !== 0 ? rightSupport.worldPos.x : rightSupport.worldPos.z) - faceOffset(rightSupport)
           : eCoord + 0.5;
 
         const openingLen = rightEdge - leftEdge;

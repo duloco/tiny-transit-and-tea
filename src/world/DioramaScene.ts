@@ -192,6 +192,7 @@ export class DioramaScene {
   private tunnelGridHelper: THREE.GridHelper;
   private readonly undergroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.36);
   private tunnelXRayEnabled = false;
+  private tunnelFpvCutout = false;
   private xrayLevel = 1; // 1 = Nível 0 (0.36), 2 = Nível +1 (0.92), 3 = Nível +2 (1.48)
   private buildLevelLock: number | null = null; // null = Auto surface raycast
   private rampPreviewEnabled = false;
@@ -469,6 +470,22 @@ export class DioramaScene {
 
     this.tracks.setXRay(enabled, this.xrayLevel);
     this.setHoveredTile(this.lastHoveredTile);
+  }
+
+  public setTunnelFpvCutout(enabled: boolean): void {
+    if (this.tunnelFpvCutout === enabled) return;
+    this.tunnelFpvCutout = enabled;
+    for (let x = 0; x < this.gridSize; x++) {
+      for (let z = 0; z < this.gridSize; z++) {
+        const tile = this.tiles[x][z];
+        if (!this.tracks.isTunnel(x, z)) continue;
+        const tileLvl = levelForKind(tile.kind);
+        const hideXRay = this.tunnelXRayEnabled && tileLvl > this.xrayLevel + 1;
+        const visible = !(enabled || hideXRay);
+        tile.mesh.visible = visible;
+        if (tile.snowCap) tile.snowCap.visible = visible;
+      }
+    }
   }
 
   public isXRayEnabled(): boolean {
@@ -1041,8 +1058,17 @@ export class DioramaScene {
       );
     } else {
       const dir = this.getCurrentRampDir();
-      const lowY = tile.kind === 'water' ? 0.395 : tile.elevation;
-      const highY = tile.kind === 'water' ? 0.92 : tile.elevation + LEVEL_STEP;
+      const previewLvl =
+        this.buildLevelLock !== null && this.buildLevelLock >= surfaceLvl && this.buildLevelLock < 6
+          ? this.buildLevelLock
+          : this.tunnelXRayEnabled && this.xrayLevel >= surfaceLvl && this.xrayLevel < 6
+            ? this.xrayLevel
+            : surfaceLvl;
+      const lowY =
+        previewLvl === 1 && tile.kind === 'water'
+          ? 0.36
+          : 0.36 + (previewLvl - 1) * LEVEL_STEP;
+      const highY = lowY + LEVEL_STEP;
       this.rampPreviewMesh.geometry = this.createRampGeometry(
         TILE_SIZE * 0.985,
         lowY,
@@ -1086,7 +1112,7 @@ export class DioramaScene {
       tile.rampDir[0] === dir[0] &&
       tile.rampDir[1] === dir[1];
 
-    const lowY = tile.kind === 'water' ? 0.395 : tile.elevation;
+    const lowY = tile.kind === 'water' ? 0.36 : tile.elevation;
     const highY = tile.kind === 'water' ? 0.92 : tile.elevation + LEVEL_STEP;
 
     if (isSameManual) {
@@ -1100,6 +1126,18 @@ export class DioramaScene {
     this.refreshWaterTileCoords();
     this.updateRampPreview(tile);
     return true;
+  }
+
+  public getTopBridgeLevelAt(tile: TileData): number | null {
+    if (this.buildLevelLock !== null) return this.buildLevelLock;
+    if (this.tunnelXRayEnabled) return this.xrayLevel;
+    const nodes = this.tracks.getNodesAt(tile.gx, tile.gz).filter((n) => !n.isTunnel);
+    if (nodes.length === 0) return null;
+    let maxLvl = nodes[0].level;
+    for (const n of nodes) {
+      if (n.level > maxLvl) maxLvl = n.level;
+    }
+    return maxLvl;
   }
 
   public placeBridgeFlat(tile: TileData, preferredLevel?: number): number | null {
@@ -1162,13 +1200,13 @@ export class DioramaScene {
     if (targetLvl === surfLvl && tile.kind === 'water') {
       tile.manualRamp = false;
       tile.rampDir = null;
-      tile.rampHighY = 0.395;
+      tile.rampHighY = 0.36;
     }
     this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${targetLvl}`);
 
     const world = this.gridToWorld(tile.gx, tile.gz);
     const levelElev = 0.36 + (targetLvl - 1) * LEVEL_STEP;
-    const trackY = targetLvl === 1 && tile.kind === 'water' ? 0.42 : levelElev + 0.025;
+    const trackY = targetLvl === 1 && tile.kind === 'water' ? 0.385 : levelElev + 0.025;
     const added = this.tracks.setNodeWorld(
       tile.gx,
       tile.gz,
@@ -1250,13 +1288,15 @@ export class DioramaScene {
 
     const dir = this.getCurrentRampDir();
     let targetLvl =
-      this.tunnelXRayEnabled && this.xrayLevel >= surfLvl && this.xrayLevel < 6
-        ? this.xrayLevel
-        : tile.kind === 'water'
-          ? 1
-          : this.tracks.hasNode(tile.gx, tile.gz, surfLvl)
-            ? surfLvl + 1
-            : surfLvl;
+      this.buildLevelLock !== null && this.buildLevelLock >= surfLvl && this.buildLevelLock < 6
+        ? this.buildLevelLock
+        : this.tunnelXRayEnabled && this.xrayLevel >= surfLvl && this.xrayLevel < 6
+          ? this.xrayLevel
+          : tile.kind === 'water'
+            ? 1
+            : this.tracks.hasNode(tile.gx, tile.gz, surfLvl)
+              ? surfLvl + 1
+              : surfLvl;
 
     if (targetLvl >= 6) return false;
 
@@ -1272,7 +1312,7 @@ export class DioramaScene {
     const levelElev = 0.36 + (targetLvl - 1) * LEVEL_STEP;
     const trackY =
       targetLvl === 1 && tile.kind === 'water'
-        ? (0.395 + 0.92) / 2 + 0.025
+        ? (0.36 + 0.92) / 2 + 0.025
         : levelElev + LEVEL_STEP / 2 + 0.025;
 
     if (!this.tracks.hasNode(tile.gx, tile.gz, targetLvl)) {
@@ -1313,7 +1353,7 @@ export class DioramaScene {
     if (!this.canPlaceTrack(tile)) return false;
     const lvl = this.getSurfaceLevel(tile);
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const trackY = tile.kind === 'water' ? 0.42 : tile.topY + 0.025;
+    const trackY = tile.kind === 'water' ? 0.385 : tile.topY + 0.025;
     const added = this.tracks.setNodeWorld(
       tile.gx,
       tile.gz,
@@ -1758,6 +1798,24 @@ export class DioramaScene {
       return false;
     }
 
+    // If the user explicitly locked a build level (0..+5), erase ONLY on that level!
+    if (this.buildLevelLock !== null) {
+      if (this.tracks.removeNode(tile.gx, tile.gz, this.buildLevelLock, false)) {
+        this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${this.buildLevelLock}`);
+        this.syncRampsAndTracks();
+        this.refreshWaterTileCoords();
+        return true;
+      }
+      if (tile.prop && this.getSurfaceLevel(tile) === this.buildLevelLock) {
+        if (isSubTilePropType(tile.prop.type)) {
+          return this.removeClosestLamp(tile, clickPoint);
+        }
+        this.clearPropWithPartner(tile);
+        return true;
+      }
+      return false;
+    }
+
     // Surface mode: remove prop on top (closest lamp/detail if multiple), or surface track
     if (tile.prop) {
       if (isSubTilePropType(tile.prop.type)) {
@@ -1827,6 +1885,10 @@ export class DioramaScene {
 
   public getTrainCinematicState() {
     return this.train.getCinematicState();
+  }
+
+  public setLeadCarHidden(hidden: boolean): void {
+    this.train.setLeadCarHidden(hidden);
   }
 
   public getGridSize(): number {
@@ -2661,7 +2723,7 @@ export class DioramaScene {
           ? levelElev + LEVEL_STEP / 2 + 0.025
           : node.isWater && !rampDir
             ? node.level === 1 && tile.kind === 'water'
-              ? 0.42
+              ? 0.385
               : levelElev + 0.025
             : isSurfaceNode
               ? tile.topY + 0.025
@@ -2670,7 +2732,7 @@ export class DioramaScene {
           ? elevRampDir
             ? LEVEL_STEP
             : tile.kind === 'water'
-              ? tile.rampHighY - 0.395
+              ? tile.rampHighY - 0.36
               : LEVEL_STEP
           : 0;
         this.tracks.updateNodeSurface(
@@ -2698,7 +2760,7 @@ export class DioramaScene {
 
     // Water tiles stay flat as river surface; bridge deck geometry handles the ramp visual
     if (tile.kind === 'water') {
-      tile.topY = rampDir ? (0.395 + highY) / 2 : 0.395;
+      tile.topY = rampDir ? (0.36 + highY) / 2 : 0.36;
       return;
     }
 
@@ -3250,7 +3312,7 @@ export class DioramaScene {
         ? levelElev + 0.025
         : isBridge
           ? level === 1 && tile.kind === 'water'
-            ? 0.42
+            ? 0.385
             : levelElev + 0.025
           : tile.topY + 0.025;
       this.tracks.setNodeWorld(

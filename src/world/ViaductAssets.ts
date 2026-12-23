@@ -207,10 +207,11 @@ export function createViaductContinuousArch(openingLen: number): THREE.Group {
   const { push, build } = createCollector();
   const halfLen = Math.max(0.28, openingLen * 0.5);
   const topY = -0.09;
-  const springY = -0.54;
-  const archRise = Math.min(0.39, Math.max(0.22, halfLen * 0.42));
+  // High graceful arch springline so trains clear cleanly right up to the flanking columns/piers
+  const springY = -0.38;
+  const archRise = Math.min(0.24, Math.max(0.18, halfLen * 0.22));
   const wallDepth = 0.80;
-  const brickThick = 0.056;
+  const brickThick = 0.048;
   const segs = Math.max(12, Math.round(openingLen * 10));
 
   // Stone spandrel wall above the continuous elliptical arch (starts at outer brick edge!)
@@ -291,65 +292,61 @@ export function createViaductSpan(withLanterns = true): THREE.Group {
 
 /**
  * 2. START / END ABUTMENT TILE
- * Solid masonry buttress hugs the cliff at `-Z`, sweeping out into a terracotta half-arch opening toward `+Z`!
- * (After rotateY(PI/2), shape +X maps to world -Z, so we place the curve center at x = -0.5.)
+ * Solid masonry cliff buttress spanning from `-Z` (cliff / tunnel face at -0.5)
+ * to a clean flat springer face at `z = +0.21` (matching `pier` collar height `springY = -0.54`)
+ * so `createViaductContinuousArch` lands 100% flush with zero seam or mismatched half-arch.
  */
-export function createViaductAbutment(dropHeight = 1.25, withLanterns = false): THREE.Group {
-  const key = `abut:${Math.round(dropHeight * 100)}:${withLanterns ? 1 : 0}`;
+export function createViaductAbutment(
+  dropHeight = 1.25,
+  withLanterns = false,
+  hasUnderpass = false,
+): THREE.Group {
+  const key = `abut4:${Math.round(dropHeight * 100)}:${withLanterns ? 1 : 0}:${hasUnderpass ? 1 : 0}`;
   let cached = spanCache.get(key);
   if (!cached) {
     const { push, build } = createCollector();
     addDeckAndRailings(push, withLanterns);
 
-    const wallDepth = 0.80;
+    const h = Math.max(0.72, dropHeight);
     const topY = -0.09;
-    const botY = -dropHeight;
-    const archR = 0.42;
-    const brickOuterR = archR + 0.065;
-    const springY = -0.56;
+    const botY = -h;
+    const collarY = -0.54;
+    const frontZ = 0.21;
+    const backZ = -0.5;
+    const depth = frontZ - backZ; // 0.71
+    const midZ = (frontZ + backZ) * 0.5; // -0.145
+    const wallH = Math.abs(topY - botY);
+    const midY = (topY + botY) * 0.5;
 
-    // Shape X = -0.5 maps to world +Z (valley/arch opening) after rotateY(+PI/2)
-    // Shape X = +0.5 maps to world -Z (solid cliff wall)
-    const wall = new THREE.Shape();
-    wall.moveTo(0.5, botY);
-    wall.lineTo(0.5, topY);
-    wall.lineTo(-0.5, topY);
-    wall.lineTo(-0.5, springY + brickOuterR);
-    wall.absarc(-0.5, springY, brickOuterR, Math.PI * 0.5, 0, true);
-    wall.lineTo(-0.5 + brickOuterR, botY);
-    wall.lineTo(0.5, botY);
+    if (hasUnderpass) {
+      // Open 4 slender corner columns centered around (0, 0) -> clear 0.64 opening in BOTH X and Z!
+      for (const sx of [-0.38, 0.38]) {
+        for (const sz of [-0.38, 0.38]) {
+          push('stone', new THREE.BoxGeometry(0.12, wallH, 0.12), [sx, midY, sz]);
+          push('stoneLight', new THREE.BoxGeometry(0.14, 0.06, 0.14), [sx, topY - 0.03, sz]);
+          push('stoneDark', new THREE.BoxGeometry(0.15, 0.06, 0.15), [sx, botY + 0.03, sz]);
+        }
+      }
+      cached = build();
+      spanCache.set(key, cached);
+      return instantiateCached(cached);
+    } else {
+      // Solid masonry buttress body hugging the cliff (-Z) with flat face toward the valley (+Z)
+      push('stone', new THREE.BoxGeometry(0.8, wallH, depth), [0, midY, midZ]);
+      push('stoneLight', new THREE.BoxGeometry(0.92, 0.072, depth + 0.06), [0, collarY - 0.02, midZ + 0.02]);
+      push('stoneDark', new THREE.BoxGeometry(0.86, 0.032, depth + 0.02), [0, collarY - 0.068, midZ + 0.01]);
+      push('brick', new THREE.BoxGeometry(0.835, 0.055, depth - 0.04), [0, collarY - 0.112, midZ]);
+      for (const sx of [-0.28, 0.28]) {
+        push('stoneDark', new THREE.BoxGeometry(0.28, 0.085, depth + 0.1), [sx, botY + 0.042, midZ + 0.02]);
+        push('stoneLight', new THREE.BoxGeometry(0.24, 0.05, depth + 0.06), [sx, botY + 0.108, midZ + 0.01]);
+      }
+    }
 
-    const geo = new THREE.ExtrudeGeometry(wall, {
-      depth: wallDepth,
-      bevelEnabled: false,
-      curveSegments: 14,
-    });
-    geo.translate(0, 0, -wallDepth * 0.5);
-    geo.rotateY(Math.PI / 2);
-    push('stone', geo);
-
-    // Solid terracotta half-arch brick ring (no overlap with stone spandrel!)
-    const brickDepth = 0.84;
-    const bRing = new THREE.Shape();
-    bRing.absarc(-0.5, springY, brickOuterR + 0.004, Math.PI * 0.5, 0, true);
-    bRing.lineTo(-0.5 + archR, springY);
-    bRing.absarc(-0.5, springY, archR, 0, Math.PI * 0.5, false);
-    bRing.lineTo(-0.5, springY + brickOuterR + 0.004);
-
-    const bGeo = new THREE.ExtrudeGeometry(bRing, {
-      depth: brickDepth,
-      bevelEnabled: false,
-      curveSegments: 14,
-    });
-    bGeo.translate(0, 0, -brickDepth * 0.5);
-    bGeo.rotateY(Math.PI / 2);
-    push('brick', bGeo);
-
-    // Clean stone footing plinth & decorative buttress pilasters against the cliff (-Z)
-    push('stoneLight', new THREE.BoxGeometry(0.92, 0.075, 0.58), [0, botY + 0.038, -0.21]);
-    push('stoneDark', new THREE.BoxGeometry(0.86, 0.04, 0.56), [0, springY, -0.22]);
-    for (const sx of [-0.42, 0.42]) {
-      push('stoneLight', new THREE.BoxGeometry(0.068, Math.abs(topY - botY) - 0.08, 0.12), [sx, (topY + botY) * 0.5, -0.44]);
+    // Corner light-stone pilasters / quoins on front (+Z) and back (-Z)
+    const pilH = Math.max(0.24, wallH - 0.08);
+    for (const sx of [-0.39, 0.39]) {
+      push('stoneLight', new THREE.BoxGeometry(0.09, pilH, 0.1), [sx, midY, frontZ - 0.02]);
+      push('stoneLight', new THREE.BoxGeometry(0.09, pilH, 0.1), [sx, midY, backZ + 0.04]);
     }
 
     cached = build();
@@ -368,13 +365,40 @@ export function createViaductPier(
   withLanterns = true,
   withLadder = false,
   isCorner = false,
+  openEdgeDirs?: { dx: number; dz: number }[],
+  underpassAxisRotY?: number,
 ): THREE.Group {
   const { push, build } = createCollector();
   if (isCorner) {
-    // Clean solid corner stone deck without straight railings cutting across the curved track
-    push('stone', new THREE.BoxGeometry(0.92, 0.10, 0.92), [0, -0.05, 0]);
+    // Solid corner stone deck + wooden railings strictly along unconnected outer curve edges
+    push('stone', new THREE.BoxGeometry(0.92, 0.1, 0.92), [0, -0.05, 0]);
     push('stoneLight', new THREE.BoxGeometry(0.98, 0.048, 0.98), [0, -0.005, 0]);
     push('stoneDark', new THREE.BoxGeometry(0.94, 0.024, 0.94), [0, -0.042, 0]);
+
+    if (openEdgeDirs && openEdgeDirs.length > 0) {
+      for (const d of openEdgeDirs) {
+        const ry = Math.atan2(d.dx, d.dz);
+        const ex = d.dx * 0.45;
+        const ez = d.dz * 0.45;
+        push('wood', new THREE.BoxGeometry(0.94, 0.024, 0.026), [ex, 0.145, ez], [0, ry, 0]);
+        push('wood', new THREE.BoxGeometry(0.94, 0.018, 0.022), [ex, 0.088, ez], [0, ry, 0]);
+        for (const tx of [-0.36, 0, 0.36]) {
+          const px = ex + Math.cos(ry) * tx;
+          const pz = ez - Math.sin(ry) * tx;
+          push('wood', new THREE.BoxGeometry(0.036, 0.165, 0.036), [px, 0.082, pz]);
+          push('stoneLight', new THREE.BoxGeometry(0.052, 0.022, 0.052), [px, 0.011, pz]);
+        }
+      }
+      // Cozy lantern post on outer curve corner ONLY when nothing sits overhead
+      if (withLanterns && openEdgeDirs.length === 2) {
+        const lx = (openEdgeDirs[0].dx + openEdgeDirs[1].dx) * 0.44;
+        const lz = (openEdgeDirs[0].dz + openEdgeDirs[1].dz) * 0.44;
+        push('iron', new THREE.BoxGeometry(0.024, 0.28, 0.024), [lx, 0.28, lz]);
+        push('iron', new THREE.CylinderGeometry(0.0, 0.046, 0.036, 4), [lx, 0.43, lz], [0, Math.PI / 4, 0]);
+        push('glow', new THREE.BoxGeometry(0.046, 0.056, 0.046), [lx, 0.388, lz]);
+        push('iron', new THREE.BoxGeometry(0.052, 0.014, 0.052), [lx, 0.356, lz]);
+      }
+    }
   } else {
     addDeckAndRailings(push, withLanterns);
   }
@@ -385,6 +409,21 @@ export function createViaductPier(
   const shaftW = 0.80;
   const shaftD = isCorner ? 0.80 : 0.42;
   const collarY = -0.54;
+
+  // When ANY track passes underneath (straight, perpendicular, parallel, or corner),
+  // use 4 crisp open corner columns at (±0.38, ±0.38) -> clear 0.64 opening in BOTH X and Z!
+  if (underpassAxisRotY !== undefined) {
+    const pilH = Math.abs(topY - botY);
+    const midY = (topY + botY) * 0.5;
+    for (const sx of [-0.38, 0.38]) {
+      for (const sz of [-0.38, 0.38]) {
+        push('stone', new THREE.BoxGeometry(0.12, pilH, 0.12), [sx, midY, sz]);
+        push('stoneLight', new THREE.BoxGeometry(0.14, 0.06, 0.14), [sx, topY - 0.03, sz]);
+        push('stoneDark', new THREE.BoxGeometry(0.15, 0.06, 0.15), [sx, botY + 0.03, sz]);
+      }
+    }
+    return instantiateCached(build());
+  }
 
   // Slender upper pier head matching `shaftD` (never blocks adjacent span/abutment arches!)
   push('stone', new THREE.BoxGeometry(0.80, Math.abs(topY - collarY) + 0.02, shaftD), [0, (topY + collarY) * 0.5, 0]);
