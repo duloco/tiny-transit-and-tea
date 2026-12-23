@@ -1626,13 +1626,26 @@ export class TrackNetwork {
           end = next;
         }
 
-        // Mark all spans in this run as visited
+        // Mark all spans in this run as visited & check if any lower-level track passes beneath
+        let hasTrackUnderSpan = false;
         let cur: TrackNode | null = start;
         while (cur) {
           visited.add(`${cur.gx},${cur.gz},${cur.level}:${axis.posKey}`);
+          if (!hasTrackUnderSpan) {
+            for (let lvl = cur.level - 1; lvl >= 1; lvl--) {
+              const below = this.getNodeAt(cur.gx, cur.gz, lvl);
+              if (below && !below.isTunnel) {
+                hasTrackUnderSpan = true;
+                break;
+              }
+            }
+          }
           if (cur === end) break;
           cur = this.getConnectedNeighbor(cur, posDir);
         }
+
+        // Keep the full vertical opening clear when a lower-level track runs beneath this span
+        if (hasTrackUnderSpan) continue;
 
         // Locate flanking support nodes (`pier`, `corner`, `abutment`) on both ends
         const leftSupport = this.getConnectedNeighbor(start, negDir);

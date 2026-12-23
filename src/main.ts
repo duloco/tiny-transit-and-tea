@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import './style.css';
@@ -80,7 +78,6 @@ const cineLook = new THREE.Vector3();
 const cineDesiredPos = new THREE.Vector3();
 const cineDesiredLook = new THREE.Vector3();
 const cineRight = new THREE.Vector3();
-const cineFocusTarget = new THREE.Vector3();
 const cineSmoothForward = new THREE.Vector3(0, 0, 1);
 const worldUp = new THREE.Vector3(0, 1, 0);
 let cineMode = false;
@@ -100,12 +97,22 @@ let trainPaused = false;
 const SPEED_STEPS = [0.5, 1, 2, 3] as const;
 let trainSpeedMult = 2;
 
-const CozyFilmShader = {
+/**
+ * Separable 9-tap Gaussian Tilt-Shift / Diorama Depth of Field
+ * Inspired by Link's Awakening (Switch), Tiny Glade and Dorfromantik:
+ * - Zero color grading / vignette / darkening (preserves exact ACESFilmic colors)
+ * - Runs on MSAA render target (samples: 4) so in-focus rails stay razor smooth
+ * - 2-pass separable (H + V = 18 taps total for a creamy 81-pixel Gaussian blur)
+ */
+const TiltShiftBlurShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uVignetteStrength: { value: 0.28 },
-    uWarmth: { value: 0.032 },
-    uSaturation: { value: 1.07 },
+    uDirection: { value: new THREE.Vector2(1, 0) },
+    uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
+    uFocusY: { value: 0.44 },
+    uFocusRange: { value: 0.13 },
+    uFalloff: { value: 0.24 },
+    uBlur: { value: 4.2 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -116,59 +123,76 @@ const CozyFilmShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uVignetteStrength;
-    uniform float uWarmth;
-    uniform float uSaturation;
+    uniform vec2 uDirection;
+    uniform vec2 uTexelSize;
+    uniform float uFocusY;
+    uniform float uFocusRange;
+    uniform float uFalloff;
+    uniform float uBlur;
     varying vec2 vUv;
+
     void main() {
-      vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 col = tex.rgb;
-      // Gentle cozy saturation lift
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, uSaturation);
-      // Warm filmic highlight tint
-      col += vec3(uWarmth, uWarmth * 0.45, -uWarmth * 0.55) * smoothstep(0.15, 0.9, luma);
-      // Subtle soft contrast
-      col = clamp((col - 0.5) * 1.04 + 0.5, 0.0, 1.0);
-      // Soft radial vignette
-      vec2 centered = vUv - 0.5;
-      float dist = dot(centered, centered) * 2.1;
-      float vig = 1.0 - smoothstep(0.32, 1.25, dist) * uVignetteStrength;
-      col *= vig;
-      gl_FragColor = vec4(col, tex.a);
+      float dist = abs(vUv.y - uFocusY);
+      float coc = smoothstep(uFocusRange, uFocusRange + uFalloff, dist);
+      // Slight cubic ease so the sharp focal band stays crisp and edges melt smoothly
+      coc = coc * coc * (3.0 - 2.0 * coc);
+      if (coc < 0.01 || uBlur < 0.05) {
+        gl_FragColor = texture2D(tDiffuse, vUv);
+        return;
+      }
+
+      vec2 stepUv = uDirection * uTexelSize * (coc * uBlur);
+      vec3 sum = texture2D(tDiffuse, vUv).rgb * 0.227027;
+      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.1945946;
+      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.1945946;
+      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 2.0, vec2(0.001), vec2(0.999))).rgb * 0.1216216;
+      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 2.0, vec2(0.001), vec2(0.999))).rgb * 0.1216216;
+      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 3.0, vec2(0.001), vec2(0.999))).rgb * 0.054054;
+      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 3.0, vec2(0.001), vec2(0.999))).rgb * 0.054054;
+      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 4.0, vec2(0.001), vec2(0.999))).rgb * 0.016216;
+      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 4.0, vec2(0.001), vec2(0.999))).rgb * 0.016216;
+
+      gl_FragColor = vec4(sum, 1.0);
     }
   `,
 };
 
 let cineComposer: EffectComposer | null = null;
-let cineBokehPass: BokehPass | null = null;
-let cineBloomPass: UnrealBloomPass | null = null;
+let cineDofH: ShaderPass | null = null;
+let cineDofV: ShaderPass | null = null;
 
 function ensureCineComposer(): EffectComposer {
   if (cineComposer) return cineComposer;
   const w = window.innerWidth;
   const h = window.innerHeight;
-  const composer = new EffectComposer(renderer);
-  composer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  const dpr = renderer.getPixelRatio();
+  const rtW = Math.max(1, Math.floor(w * dpr));
+  const rtH = Math.max(1, Math.floor(h * dpr));
+  const rt = new THREE.WebGLRenderTarget(rtW, rtH, {
+    type: THREE.HalfFloatType,
+    samples: renderer.capabilities.isWebGL2 ? 4 : 0,
+  });
+
+  const composer = new EffectComposer(renderer, rt);
+  composer.setPixelRatio(dpr);
   composer.setSize(w, h);
   composer.addPass(new RenderPass(scene, cineCamera));
 
-  const bokeh = new BokehPass(scene, cineCamera, {
-    focus: cineDistance,
-    aperture: 0.0042,
-    maxblur: 0.018,
-  });
-  composer.addPass(bokeh);
+  const dofH = new ShaderPass(TiltShiftBlurShader);
+  dofH.uniforms.uDirection.value.set(1, 0);
+  dofH.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
+  composer.addPass(dofH);
 
-  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.16, 0.35, 0.88);
-  composer.addPass(bloom);
+  const dofV = new ShaderPass(TiltShiftBlurShader);
+  dofV.uniforms.uDirection.value.set(0, 1);
+  dofV.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
+  composer.addPass(dofV);
 
-  composer.addPass(new ShaderPass(CozyFilmShader));
   composer.addPass(new OutputPass());
 
   cineComposer = composer;
-  cineBokehPass = bokeh;
-  cineBloomPass = bloom;
+  cineDofH = dofH;
+  cineDofV = dofV;
   return composer;
 }
 const atmosphere = new Atmosphere(scene);
@@ -361,7 +385,7 @@ function setCineMode(enabled: boolean): void {
   cineInitialized = false;
   hudEl?.classList.toggle('cine-active', enabled);
   setCineUiHidden(false);
-  diorama.setTrainHeadlamp(enabled);
+  diorama.setTrainHeadlamp(enabled && atmosphere.getPreset() !== 'morning');
   if (enabled) {
     hoveredTile = null;
     diorama.setHoveredTile(null);
@@ -1682,9 +1706,10 @@ window.addEventListener('resize', () => {
   if (cineComposer) {
     cineComposer.setSize(window.innerWidth, window.innerHeight);
   }
-  if (cineBloomPass) {
-    cineBloomPass.resolution.set(window.innerWidth, window.innerHeight);
-  }
+  const invW = 1 / Math.max(1, window.innerWidth);
+  const invH = 1 / Math.max(1, window.innerHeight);
+  if (cineDofH) cineDofH.uniforms.uTexelSize.value.set(invW, invH);
+  if (cineDofV) cineDofV.uniforms.uTexelSize.value.set(invW, invH);
 });
 
 const clock = new THREE.Clock();
@@ -1719,6 +1744,8 @@ renderer.setAnimationLoop(() => {
         cineInitialized = false;
       }
       const useFpv = cineManualFpv || state.inTunnel;
+      const isMorning = atmosphere.getPreset() === 'morning';
+      diorama.setTrainHeadlamp(!isMorning || state.inTunnel);
       diorama.setTunnelFpvCutout(state.inTunnel);
       diorama.setLeadCarHidden(useFpv);
 
@@ -1790,21 +1817,21 @@ renderer.setAnimationLoop(() => {
       cineCamera.position.copy(cinePos);
       cineCamera.lookAt(cineLook);
 
-      if (cineFxEnabled) {
+      if (cineFxEnabled && !state.inTunnel) {
         const composer = ensureCineComposer();
-        if (cineBokehPass) {
-          cineBokehPass.enabled = !state.inTunnel;
-          cineFocusTarget.copy(state.pos).addScaledVector(worldUp, 0.28);
-          const focusDist = useFpv
-            ? 3.2
-            : Math.max(0.8, cineCamera.position.distanceTo(cineFocusTarget));
-          const uniforms = cineBokehPass.uniforms as Record<string, { value: number }>;
-          uniforms.focus.value = focusDist;
-          uniforms.aperture.value = useFpv ? 0.0018 : 0.0042;
-          uniforms.maxblur.value = useFpv ? 0.01 : 0.018;
-        }
-        if (cineBloomPass) {
-          cineBloomPass.strength = state.inTunnel ? 0.28 : 0.16;
+        const focusY = useFpv ? 0.36 : 0.44;
+        const focusRange = useFpv ? 0.20 : 0.13;
+        const falloff = useFpv ? 0.28 : 0.24;
+        const blur = useFpv ? 2.6 : 4.2;
+        if (cineDofH && cineDofV) {
+          cineDofH.uniforms.uFocusY.value = focusY;
+          cineDofH.uniforms.uFocusRange.value = focusRange;
+          cineDofH.uniforms.uFalloff.value = falloff;
+          cineDofH.uniforms.uBlur.value = blur;
+          cineDofV.uniforms.uFocusY.value = focusY;
+          cineDofV.uniforms.uFocusRange.value = focusRange;
+          cineDofV.uniforms.uFalloff.value = falloff;
+          cineDofV.uniforms.uBlur.value = blur;
         }
         composer.render();
       } else {
