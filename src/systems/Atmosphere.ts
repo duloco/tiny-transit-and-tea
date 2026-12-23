@@ -74,6 +74,7 @@ export class Atmosphere {
   private readonly snowPhases: Float32Array;
   private readonly snowCount = 220;
   private snowTime = 0;
+  private weatherSpan = 18;
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -172,6 +173,43 @@ export class Atmosphere {
     this.snowPoints.visible = enabled;
   }
 
+  public setBoardSize(gridSize: number): void {
+    const nextSpan = Math.max(18, gridSize + 2);
+    const d = Math.max(15, gridSize * 0.92);
+    const cam = this.sunLight.shadow.camera;
+    if (Math.abs(cam.right - d) > 0.05) {
+      cam.left = -d;
+      cam.right = d;
+      cam.top = d;
+      cam.bottom = -d;
+      cam.updateProjectionMatrix();
+    }
+    if (Math.abs(this.weatherSpan - nextSpan) > 0.05) {
+      this.weatherSpan = nextSpan;
+      for (let i = 0; i < this.rainCount; i++) {
+        const x = (Math.random() - 0.5) * nextSpan;
+        const y = Math.random() * 10 + 0.5;
+        const z = (Math.random() - 0.5) * nextSpan;
+        const idx = i * 6;
+        this.rainPositions[idx] = x;
+        this.rainPositions[idx + 1] = y;
+        this.rainPositions[idx + 2] = z;
+        this.rainPositions[idx + 3] = x - 0.08;
+        this.rainPositions[idx + 4] = y - 0.42;
+        this.rainPositions[idx + 5] = z;
+      }
+      this.rainLines.geometry.attributes.position.needsUpdate = true;
+
+      for (let i = 0; i < this.snowCount; i++) {
+        const idx = i * 3;
+        this.snowPositions[idx] = (Math.random() - 0.5) * nextSpan;
+        this.snowPositions[idx + 1] = Math.random() * 10 + 0.5;
+        this.snowPositions[idx + 2] = (Math.random() - 0.5) * nextSpan;
+      }
+      this.snowPoints.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+
   public getLanternStrength(): number {
     return this.currentLanternStrength;
   }
@@ -216,9 +254,9 @@ export class Atmosphere {
         this.rainPositions[idx + 3] -= driftX;
         this.rainPositions[idx + 4] -= fallY;
         if (this.rainPositions[idx + 1] < 0) {
-          const x = (Math.random() - 0.5) * 18;
+          const x = (Math.random() - 0.5) * this.weatherSpan;
           const y = 9 + Math.random() * 2;
-          const z = (Math.random() - 0.5) * 18;
+          const z = (Math.random() - 0.5) * this.weatherSpan;
           this.rainPositions[idx] = x;
           this.rainPositions[idx + 1] = y;
           this.rainPositions[idx + 2] = z;
@@ -240,9 +278,9 @@ export class Atmosphere {
         this.snowPositions[idx + 1] -= fallY;
         this.snowPositions[idx + 2] += sway * 0.6;
         if (this.snowPositions[idx + 1] < 0) {
-          this.snowPositions[idx] = (Math.random() - 0.5) * 18;
+          this.snowPositions[idx] = (Math.random() - 0.5) * this.weatherSpan;
           this.snowPositions[idx + 1] = 9.5 + Math.random() * 2;
-          this.snowPositions[idx + 2] = (Math.random() - 0.5) * 18;
+          this.snowPositions[idx + 2] = (Math.random() - 0.5) * this.weatherSpan;
         }
       }
       this.snowPoints.geometry.attributes.position.needsUpdate = true;

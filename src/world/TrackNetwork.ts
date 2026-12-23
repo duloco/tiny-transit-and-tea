@@ -113,7 +113,23 @@ export class TrackNetwork {
   private isLowerTerrainAt?: (gx: number, gz: number, level: number) => boolean;
   private getGroundYAt?: (gx: number, gz: number) => number;
   private isPierBlockedAt?: (gx: number, gz: number, level: number) => boolean;
+  private hasRoadAt?: (gx: number, gz: number, level: number) => boolean;
+  private getLowerRoadDirsAt?: (
+    gx: number,
+    gz: number,
+    maxLevel: number,
+  ) => { dx: number; dz: number }[] | null;
   private gridSize = 16;
+
+  public setRoadChecker(fn: (gx: number, gz: number, level: number) => boolean): void {
+    this.hasRoadAt = fn;
+  }
+
+  public setLowerRoadChecker(
+    fn: (gx: number, gz: number, maxLevel: number) => { dx: number; dz: number }[] | null,
+  ): void {
+    this.getLowerRoadDirsAt = fn;
+  }
   private readonly portalBadgeCache = new Map<string, THREE.SpriteMaterial>();
   private xrayEnabled = false;
   private xrayLevel = 1;
@@ -1404,10 +1420,12 @@ export class TrackNetwork {
       TRACK_DIRS.filter((d) => this.getConnectedNeighbor(node, d) !== null).map((d) => d.key),
     );
 
-    // Helper: add wooden guardrails only on sides WITHOUT a connected track
+    // Helper: add wooden guardrails only on sides WITHOUT a connected track or perpendicular crossing road
+    const hasRoadCrossingHere = Boolean(this.hasRoadAt?.(node.gx, node.gz, node.level));
     const addGuardrails = (railY: number): void => {
       for (const d of TRACK_DIRS) {
         if (connected.has(d.key)) continue;
+        if (hasRoadCrossingHere) continue;
         const ry = Math.atan2(d.dx, d.dz);
         const cx = wx + d.dx * 0.43;
         const cz = wz + d.dz * 0.43;
@@ -1460,15 +1478,19 @@ export class TrackNetwork {
         }
       }
 
+      const lowerRoadDirs = this.getLowerRoadDirsAt
+        ? this.getLowerRoadDirsAt(node.gx, node.gz, node.level)
+        : null;
       const blockedBelow =
         belowTrack !== undefined ||
+        lowerRoadDirs !== null ||
         (this.isPierBlockedAt ? this.isPierBlockedAt(node.gx, node.gz, node.level) : false);
       const isCorner = (nConn || sConn) && (eConn || wConn);
       const alongCoord = alongX ? node.gx : node.gz;
       const isEndCap = connected.size === 1;
       const wantPier = isCorner || isEndCap || (!blockedBelow && Math.abs(alongCoord) % 3 === 0);
 
-      // Determine whether a track passes underneath (`belowTrack`) OR approaches straight into this pier
+      // Determine whether a track OR road passes underneath OR approaches straight into this pier
       let underpassRotY: number | undefined;
       if (belowTrack) {
         const belowDirs = TRACK_DIRS.filter(
@@ -1477,6 +1499,11 @@ export class TrackNetwork {
         const alongZ =
           belowDirs.length === 0 ||
           belowDirs.some((d) => Math.abs(d.dz) > Math.abs(d.dx));
+        underpassRotY = alongZ ? 0 : Math.PI / 2;
+      } else if (lowerRoadDirs) {
+        const alongZ =
+          lowerRoadDirs.length === 0 ||
+          lowerRoadDirs.some((d) => Math.abs(d.dz) > Math.abs(d.dx));
         underpassRotY = alongZ ? 0 : Math.PI / 2;
       } else {
         // Also open the pier when a lower-level track on a neighboring tile points directly at this tile
@@ -1519,18 +1546,20 @@ export class TrackNetwork {
         }));
         vGroup = createViaductPier(
           dropH,
-          !hasDeckAbove,
+          !hasDeckAbove && !hasRoadCrossingHere,
           false,
           true,
           openEdgeDirs,
           underpassRotY,
+          hasRoadCrossingHere,
         );
         vGroup.rotation.y = 0;
         node.viaductRole = 'corner';
       } else if (abutRotY !== null) {
-        // Solid cliff buttress aligned to pier collar (or 4 open columns if a track crosses under)
-        const isOpen = belowTrack !== undefined || underpassRotY !== undefined;
-        vGroup = createViaductAbutment(dropH, false, isOpen);
+        // Solid cliff buttress aligned to pier collar (or 4 open columns if a track or road crosses under)
+        const isOpen =
+          belowTrack !== undefined || lowerRoadDirs !== null || underpassRotY !== undefined;
+        vGroup = createViaductAbutment(dropH, false, isOpen, hasRoadCrossingHere);
         vGroup.rotation.y = abutRotY;
         node.viaductRole = isOpen ? 'open' : 'abutment';
       } else if (wantPier) {
@@ -1538,16 +1567,17 @@ export class TrackNetwork {
           underpassRotY !== undefined ? underpassRotY - axisRotY : undefined;
         vGroup = createViaductPier(
           dropH,
-          !hasDeckAbove,
-          Math.abs(alongCoord) % 6 === 0,
+          !hasDeckAbove && !hasRoadCrossingHere,
+          Math.abs(alongCoord) % 6 === 0 && !hasRoadCrossingHere,
           false,
           undefined,
           localUnderpassRotY,
+          hasRoadCrossingHere,
         );
         vGroup.rotation.y = axisRotY;
         node.viaductRole = underpassRotY !== undefined ? 'open' : 'pier';
       } else {
-        vGroup = createViaductDeckOnly(false);
+        vGroup = createViaductDeckOnly(false, hasRoadCrossingHere);
         vGroup.rotation.y = axisRotY;
         node.viaductRole = 'span';
       }

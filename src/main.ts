@@ -21,6 +21,9 @@ type ObjectSubCategory = 'trees' | 'lamps' | 'details';
 type ToolMode =
   | 'inspect'
   | 'track'
+  | 'road'
+  | 'road_bridge'
+  | 'road_ramp'
   | 'tunnel'
   | 'portal'
   | 'cottage'
@@ -48,7 +51,7 @@ type ToolMode =
   | 'bridge_ramp'
   | 'erase';
 
-type CategoryKey = 'objects' | 'structures' | 'bridges' | 'terrain';
+type CategoryKey = 'rails' | 'roads' | 'objects' | 'structures' | 'terrain';
 
 const container = document.getElementById('app');
 if (!container) {
@@ -214,12 +217,14 @@ function isDetailTool(tool: ToolMode): tool is DetailVariant {
     tool === 'bench_park' ||
     tool === 'bush_moss' ||
     tool === 'flowers_wild' ||
+    tool === 'lavender_field' ||
     tool === 'planter_box' ||
     tool === 'rocks_moss' ||
     tool === 'fence_straight' ||
     tool === 'fence_corner' ||
     tool === 'fence_gate' ||
-    tool === 'level_crossing'
+    tool === 'level_crossing' ||
+    tool === 'footbridge'
   );
 }
 
@@ -458,6 +463,7 @@ function buildSavePayload() {
     muted: audio.isMuted(),
     audioChannels: audio.getChannels(),
     trainStyle: diorama.getTrainStyle(),
+    carsEnabled: diorama.getCarsEnabled(),
   };
 }
 
@@ -481,6 +487,7 @@ function syncAudioUI(): void {
 function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
   if (!data) return;
   diorama.loadSnapshot(data.snapshot);
+  atmosphere.setBoardSize(diorama.getGridSize());
   cozy.setUnlockedIds(data.unlockedPostcards ?? []);
   const preset = data.timePreset ?? 'morning';
   atmosphere.setPreset(preset);
@@ -489,6 +496,10 @@ function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
   });
   if (typeof data.muted === 'boolean') {
     audio.setMuted(data.muted);
+  }
+  if (typeof data.carsEnabled === 'boolean') {
+    diorama.setCarsEnabled(data.carsEnabled);
+    syncCarsUI(data.carsEnabled);
   }
   if (data.audioChannels) {
     audio.setChannels(data.audioChannels);
@@ -569,6 +580,43 @@ function paintTrackPath(
 }
 
 function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
+  if (activeTool === 'road' || activeTool === 'road_bridge') {
+    const placeFn =
+      activeTool === 'road_bridge'
+        ? (t: NonNullable<typeof hoveredTile>) => diorama.placeRoadBridge(t)
+        : (t: NonNullable<typeof hoveredTile>) => diorama.placeRoad(t);
+    let changed = false;
+    if (lastPaintedTile && (lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz)) {
+      let cx = lastPaintedTile.gx;
+      let cz = lastPaintedTile.gz;
+      while (cx !== tile.gx || cz !== tile.gz) {
+        const dx = tile.gx - cx;
+        const dz = tile.gz - cz;
+        if (Math.abs(dx) >= Math.abs(dz)) cx += Math.sign(dx);
+        else cz += Math.sign(dz);
+        const stepTile = diorama.getTileAt(cx, cz);
+        if (stepTile && placeFn(stepTile)) changed = true;
+      }
+      lastPaintedTile = tile;
+    } else if (placeFn(tile)) {
+      changed = true;
+      lastPaintedTile = tile;
+    } else {
+      lastPaintedTile = tile;
+    }
+    if (changed) {
+      batchChanged = true;
+      audio.playPlaceTrack();
+    }
+    return;
+  }
+  if (activeTool === 'road_ramp') {
+    if (diorama.placeRoadRamp(tile)) {
+      batchChanged = true;
+      audio.playPlaceTrack();
+    }
+    return;
+  }
   if (activeTool === 'track' || activeTool === 'tunnel') {
     const asTunnel = activeTool === 'tunnel';
     if (lastPaintedTile && (lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz)) {
@@ -704,6 +752,10 @@ function updateHoveredTile(clientX: number, clientY: number): void {
   if (statusHint) {
     if (activeTool === 'terrain_ramp') {
       statusHint.textContent = `Rampa (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
+    } else if (activeTool === 'road_ramp') {
+      statusHint.textContent = `Rampa de Asfalto (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
+    } else if (activeTool === 'road_bridge') {
+      statusHint.textContent = 'Ponte de Estrada · Arraste para estender sobre água ou níveis elevados · Clique dir.: Remover';
     } else if (activeTool === 'bridge_ramp') {
       statusHint.textContent = `Rampa de Ponte (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (activeTool === 'bridge_flat' || activeTool === 'bridge_overpass') {
@@ -797,8 +849,17 @@ function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFr
   if (!picked) return;
   let tool: ToolMode | null = null;
   let category: CategoryKey | null = null;
-  if (picked === 'track' || picked === 'tunnel') {
+  if (
+    picked === 'track' ||
+    picked === 'tunnel' ||
+    picked === 'bridge_flat' ||
+    picked === 'bridge_ramp'
+  ) {
     tool = picked;
+    category = 'rails';
+  } else if (picked === 'road' || picked === 'road_bridge' || picked === 'road_ramp') {
+    tool = picked;
+    category = 'roads';
   } else if (picked === 'tree') {
     tool = 'tree_oak';
     category = 'objects';
@@ -1238,6 +1299,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-new-map]').forEach((btn) => 
       seedInput.value = seed;
     }
     diorama.createNewMap(sz, mode, seed, diorama.getTheme());
+    atmosphere.setBoardSize(diorama.getGridSize());
     syncSettingsModalInfo();
     settingsModal?.classList.add('hidden');
     isoCamera.resetView();
@@ -1337,7 +1399,7 @@ let openCategory: CategoryKey | null = null;
 let openObjectSub: ObjectSubCategory = 'trees';
 
 function isRampTool(tool: ToolMode): boolean {
-  return tool === 'terrain_ramp' || tool === 'bridge_ramp';
+  return tool === 'terrain_ramp' || tool === 'bridge_ramp' || tool === 'road_ramp';
 }
 
 function rotateCurrentPiece(): void {
@@ -1381,6 +1443,9 @@ function setActiveTool(tool: ToolMode): void {
   syncXRayState();
   diorama.setRampPreviewEnabled(isRampTool(tool));
   diorama.setTrackPreviewEnabled(tool === 'track');
+  diorama.setRoadPreviewMode(
+    tool === 'road' ? 'flat' : tool === 'road_bridge' ? 'bridge' : null,
+  );
   diorama.setTunnelPreviewEnabled(tool === 'tunnel');
   diorama.setBridgePreviewMode(
     tool === 'bridge_flat' ? 'flat' : tool === 'bridge_overpass' ? 'overpass' : null,
@@ -1528,6 +1593,16 @@ document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((btn) => {
 });
 
 const trainToggle = document.getElementById('train-toggle');
+const carsToggle = document.getElementById('cars-toggle');
+function syncCarsUI(enabled: boolean): void {
+  if (!carsToggle) return;
+  carsToggle.textContent = enabled ? 'Carros: On' : 'Carros: Off';
+  carsToggle.classList.toggle('active', enabled);
+}
+carsToggle?.addEventListener('click', () => {
+  syncCarsUI(diorama.toggleCarsEnabled());
+  refreshProgressAndSave();
+});
 const whistleCordBtn = document.getElementById('whistle-cord-btn');
 const whistlePullTimes: number[] = [];
 whistleCordBtn?.addEventListener('click', () => {
@@ -1654,20 +1729,16 @@ window.addEventListener('keydown', (e) => {
     setOpenCategory(null);
     setActiveTool('inspect');
   } else if (e.code === 'Digit2') {
-    setOpenCategory(null);
-    setActiveTool('track');
+    setOpenCategory('rails');
   } else if (e.code === 'Digit3') {
-    setOpenCategory(null);
-    setActiveTool('tunnel');
+    setOpenCategory('roads');
   } else if (e.code === 'Digit4') {
     setOpenCategory('objects');
   } else if (e.code === 'Digit5') {
     setOpenCategory('structures');
   } else if (e.code === 'Digit6') {
-    setOpenCategory('bridges');
-  } else if (e.code === 'Digit7') {
     setOpenCategory('terrain');
-  } else if (e.code === 'Digit8') {
+  } else if (e.code === 'Digit7' || e.code === 'Digit8') {
     setOpenCategory(null);
     setActiveTool('erase');
   } else if (e.code === 'Escape') {

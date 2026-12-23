@@ -14,10 +14,13 @@ import { createTreeVariantMesh, type TreeVariant } from './TreeAssets';
 import { createLampVariantMesh, type LampVariant } from './LampAssets';
 import {
   createDetailVariantMesh,
+  createFootbridgeMesh,
   createLevelCrossingMesh,
   isFenceVariant,
   type DetailVariant,
 } from './DetailAssets';
+import { CarSystem } from './CarSystem';
+import { RoadNetwork, type RoadDir, type SerializedRoadNode } from './RoadNetwork';
 import { generateProceduralMap } from './MapGenerator';
 import type { WorldStats } from '../systems/CozyScore';
 
@@ -46,17 +49,29 @@ export function isDetailPropType(type: PropType): type is DetailPropType {
     type === 'bench_park' ||
     type === 'bush_moss' ||
     type === 'flowers_wild' ||
+    type === 'lavender_field' ||
     type === 'planter_box' ||
     type === 'rocks_moss' ||
     type === 'fence_straight' ||
     type === 'fence_corner' ||
     type === 'fence_gate' ||
-    type === 'level_crossing'
+    type === 'level_crossing' ||
+    type === 'footbridge'
   );
 }
 
 export function isSubTilePropType(type: PropType): type is LampPropType | DetailPropType {
-  return isLampPropType(type) || (isDetailPropType(type) && type !== 'level_crossing');
+  return (
+    isLampPropType(type) ||
+    (isDetailPropType(type) &&
+      type !== 'level_crossing' &&
+      type !== 'lavender_field' &&
+      type !== 'footbridge')
+  );
+}
+
+function canHostSubTileProps(type: PropType): boolean {
+  return type === 'lavender_field' || isSubTilePropType(type);
 }
 
 function resolveLampVariant(type: LampPropType): LampVariant {
@@ -110,6 +125,7 @@ export interface WorldSnapshot {
     portalLabel?: string;
   }[];
   manualRamps?: { gx: number; gz: number; dir: [number, number]; isCorner?: boolean }[];
+  roads?: SerializedRoadNode[];
   summitVariants?: { gx: number; gz: number; variant: number }[];
 }
 
@@ -187,6 +203,9 @@ export class DioramaScene {
   private bridgePreviewMode: 'flat' | 'overpass' | null = null;
   private readonly trackPreviewGroup = new THREE.Group();
   private trackPreviewEnabled = false;
+  private readonly roadPreviewGroup = new THREE.Group();
+  private readonly roadPreviewBridgeGroup = new THREE.Group();
+  private roadPreviewMode: 'flat' | 'bridge' | null = null;
   private readonly tunnelPreviewGroup = new THREE.Group();
   private tunnelPreviewEnabled = false;
   private tunnelGridHelper: THREE.GridHelper;
@@ -201,6 +220,8 @@ export class DioramaScene {
   private lastHoveredTile: TileData | null = null;
   private lastHoveredPoint: THREE.Vector3 | null = null;
   private readonly tracks: TrackNetwork;
+  public readonly roads: RoadNetwork;
+  private readonly cars: CarSystem;
   private readonly train: TrainSystem;
   private waterMesh!: THREE.Mesh;
   private readonly rippleMesh: THREE.InstancedMesh;
@@ -245,14 +266,48 @@ export class DioramaScene {
         const t = this.tiles[gx]?.[gz];
         if (!t) return false;
         if (t.prop || (t.extraLamps && t.extraLamps.length > 0)) return true;
-        // Check any lower track nodes strictly below this viaduct level
+        // Check any lower track OR road nodes strictly below this viaduct level
         for (const n of this.tracks.getNodesAt(gx, gz)) {
           if (n.level < level) return true;
+        }
+        for (const rn of this.roads.getNodesAt(gx, gz)) {
+          if (rn.level < level) return true;
         }
         return false;
       },
     );
     this.tracks.setGridSize(this.gridSize);
+    this.roads = new RoadNetwork(this.root, this.gridSize);
+    this.roads.setPierBlockedChecker((gx, gz, level) => {
+      const t = this.tiles[gx]?.[gz];
+      if (!t) return false;
+      if (level > this.getSurfaceLevel(t) && (t.prop || (t.extraLamps && t.extraLamps.length > 0))) {
+        return true;
+      }
+      for (const n of this.tracks.getNodesAt(gx, gz)) {
+        if (!n.isTunnel && n.level < level) return true;
+      }
+      for (const rn of this.roads.getNodesAt(gx, gz)) {
+        if (rn.level < level) return true;
+      }
+      return false;
+    });
+    this.tracks.setRoadChecker((gx, gz, lvl) => this.roads.hasNode(gx, gz, lvl));
+    this.tracks.setLowerRoadChecker((gx, gz, maxLevel) => {
+      const lower = this.roads
+        .getNodesAt(gx, gz)
+        .filter((n) => n.level < maxLevel)
+        .sort((a, b) => b.level - a.level);
+      if (lower.length === 0) return null;
+      const top = lower[0];
+      return this.roads.getConnectedNeighbors(top).map((nb) => {
+        const d = TRACK_DIRS.find((item) => item.key === nb.dir)!;
+        return { dx: d.dx, dz: d.dz };
+      });
+    });
+    this.cars = new CarSystem(this.root, this.roads, (gx, gz, lvl) =>
+      this.tracks.hasNode(gx, gz, lvl),
+    );
     this.train = new TrainSystem(this.root);
 
     this.root.add(this.baseGroup);
@@ -364,6 +419,50 @@ export class DioramaScene {
     this.trackPreviewGroup.visible = false;
     this.root.add(this.trackPreviewGroup);
 
+    // Translucent vintage road & road-bridge preview
+    const pAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x76787d,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.88,
+      depthWrite: false,
+    });
+    const pDashMat = new THREE.MeshStandardMaterial({
+      color: 0xd8d1c2,
+      transparent: true,
+      opacity: 0.65,
+      roughness: 0.85,
+      depthWrite: false,
+    });
+    const pBridgeStoneMat = new THREE.MeshStandardMaterial({
+      color: 0xa69f94,
+      transparent: true,
+      opacity: 0.5,
+      roughness: 0.9,
+      depthWrite: false,
+    });
+    const pRoadStrip = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.016, 0.96), pAsphaltMat);
+    pRoadStrip.position.set(0, 0.008, 0);
+    this.roadPreviewGroup.add(pRoadStrip);
+    for (const dz of [-0.24, 0.24]) {
+      const pDash = new THREE.Mesh(new THREE.PlaneGeometry(0.028, 0.14), pDashMat);
+      pDash.rotation.x = -Math.PI / 2;
+      pDash.position.set(0, 0.018, dz);
+      this.roadPreviewGroup.add(pDash);
+    }
+    const pDeck = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, 0.98), pBridgeStoneMat);
+    pDeck.position.set(0, -0.04, 0);
+    this.roadPreviewBridgeGroup.add(pDeck);
+    for (const sx of [-1, 1]) {
+      const pParapet = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.11, 0.98), pBridgeStoneMat);
+      pParapet.position.set(sx * 0.275, 0.055, 0);
+      this.roadPreviewBridgeGroup.add(pParapet);
+    }
+    this.roadPreviewBridgeGroup.visible = false;
+    this.roadPreviewGroup.add(this.roadPreviewBridgeGroup);
+    this.roadPreviewGroup.visible = false;
+    this.root.add(this.roadPreviewGroup);
+
     // Translucent arched tunnel portal preview (matches TrackNetwork.collectTunnelPortalGeometries)
     const pStoneMat = new THREE.MeshStandardMaterial({
       color: 0xc4bdb0,
@@ -469,6 +568,8 @@ export class DioramaScene {
     }
 
     this.tracks.setXRay(enabled, this.xrayLevel);
+    this.roads.setXRay(enabled, this.xrayLevel);
+    this.cars.setXRay(enabled, this.xrayLevel);
     this.setHoveredTile(this.lastHoveredTile);
   }
 
@@ -508,6 +609,7 @@ export class DioramaScene {
     this.tunnelGridHelper.position.y = planeY + 0.005;
     this.tunnelGridHelper.visible = this.tunnelXRayEnabled || level !== null;
     this.updateBridgePreview(this.lastHoveredTile);
+    this.updateRoadPreview(this.lastHoveredTile);
   }
 
   public getTileHitFromRay(ray: THREE.Ray): { tile: TileData; point: THREE.Vector3 } | null {
@@ -572,6 +674,7 @@ export class DioramaScene {
       this.structurePreviewGroup.visible = false;
       this.bridgePreviewMesh.visible = false;
       this.trackPreviewGroup.visible = false;
+      this.roadPreviewGroup.visible = false;
       this.tunnelPreviewGroup.visible = false;
       this.tracks.setHoveredSwitchTile(null, null, null);
       return;
@@ -590,12 +693,89 @@ export class DioramaScene {
     this.updateStructurePreview(tile);
     this.updateBridgePreview(tile);
     this.updateTrackPreview(tile);
+    this.updateRoadPreview(tile);
     this.updateTunnelPreview(tile, this.lastHoveredPoint);
   }
 
   public setTrackPreviewEnabled(enabled: boolean): void {
     this.trackPreviewEnabled = enabled;
     this.updateTrackPreview(this.lastHoveredTile);
+  }
+
+  public setRoadPreviewMode(mode: 'flat' | 'bridge' | null): void {
+    this.roadPreviewMode = mode;
+    this.updateRoadPreview(this.lastHoveredTile);
+  }
+
+  private updateRoadPreview(tile: TileData | null): void {
+    if (!this.roadPreviewMode || !tile || tile.kind === 'summit') {
+      this.roadPreviewGroup.visible = false;
+      return;
+    }
+    const surfLvl = this.getSurfaceLevel(tile);
+    let targetLvl: number;
+    if (this.roadPreviewMode === 'bridge') {
+      if (this.buildLevelLock !== null) {
+        targetLvl = Math.max(surfLvl, this.buildLevelLock);
+      } else if (tile.kind === 'water') {
+        targetLvl = 1;
+      } else {
+        let adjElev = 0;
+        for (const [dx, dz] of [
+          [0, -1],
+          [0, 1],
+          [1, 0],
+          [-1, 0],
+        ]) {
+          for (const n of this.roads.getNodesAt(tile.gx + dx, tile.gz + dz)) {
+            if (n.isWater && n.level > surfLvl) adjElev = Math.max(adjElev, n.level);
+            if (n.rampDir && n.level + 1 > surfLvl) adjElev = Math.max(adjElev, n.level + 1);
+          }
+        }
+        targetLvl = Math.min(6, adjElev > 0 ? adjElev : surfLvl + 1);
+      }
+    } else {
+      targetLvl = this.buildLevelLock !== null ? this.buildLevelLock : surfLvl;
+    }
+
+    if (targetLvl > 6 || this.roads.hasNode(tile.gx, tile.gz, targetLvl)) {
+      this.roadPreviewGroup.visible = false;
+      return;
+    }
+    const hasPropBlocking =
+      this.roadPreviewMode === 'flat' &&
+      Boolean(tile.prop && tile.prop.type !== 'level_crossing') &&
+      surfLvl === targetLvl;
+    if (hasPropBlocking) {
+      this.roadPreviewGroup.visible = false;
+      return;
+    }
+
+    const isBridgeStyle =
+      this.roadPreviewMode === 'bridge' ||
+      targetLvl > surfLvl ||
+      (tile.kind === 'water' && targetLvl === 1);
+    this.roadPreviewBridgeGroup.visible = isBridgeStyle;
+
+    // Auto-align preview axis with an adjacent road on the same level (or connected ramp)
+    let rotY = 0;
+    for (const d of TRACK_DIRS) {
+      const nb = this.roads.getNode(tile.gx + d.dx, tile.gz + d.dz, targetLvl);
+      const below = this.roads.getNode(tile.gx + d.dx, tile.gz + d.dz, targetLvl - 1);
+      if (nb || (below && below.rampDir)) {
+        rotY = d.dx !== 0 ? Math.PI / 2 : 0;
+        break;
+      }
+    }
+
+    const world = this.gridToWorld(tile.gx, tile.gz);
+    const baseSurfaceY =
+      isBridgeStyle || this.buildLevelLock !== null
+        ? 0.36 + (targetLvl - 1) * LEVEL_STEP
+        : tile.topY;
+    this.roadPreviewGroup.position.set(world.x, baseSurfaceY + 0.008, world.z);
+    this.roadPreviewGroup.rotation.y = rotY;
+    this.roadPreviewGroup.visible = true;
   }
 
   private updateTrackPreview(tile: TileData | null): void {
@@ -901,14 +1081,99 @@ export class DioramaScene {
     return list;
   }
 
-  public getEyedropperToolAt(tile: TileData): PropType | 'track' | 'tunnel' | null {
+  public getEyedropperToolAt(
+    tile: TileData,
+  ):
+    | PropType
+    | 'track'
+    | 'tunnel'
+    | 'bridge_flat'
+    | 'bridge_ramp'
+    | 'road'
+    | 'road_bridge'
+    | 'road_ramp'
+    | null {
     if (tile.prop) return tile.prop.type;
     if (this.tunnelXRayEnabled && this.tracks.isTunnel(tile.gx, tile.gz, this.xrayLevel)) {
       return 'tunnel';
     }
-    if (this.hasSurfaceTrack(tile)) return 'track';
+    // Check road nodes on this tile (prefer highest visible level)
+    const roadNodes = this.roads
+      .getNodesAt(tile.gx, tile.gz)
+      .filter((n) => !this.tunnelXRayEnabled || n.level <= this.xrayLevel)
+      .sort((a, b) => b.level - a.level);
+    if (roadNodes.length > 0) {
+      const topRoad = roadNodes[0];
+      if (topRoad.rampDir && topRoad.isWater) return 'road_ramp';
+      if (topRoad.isWater) return 'road_bridge';
+      return 'road';
+    }
+    // Check elevated rail bridges/ramps before surface track
+    const trackNodes = this.tracks
+      .getNodesAt(tile.gx, tile.gz)
+      .filter((n) => !n.isTunnel && (!this.tunnelXRayEnabled || n.level <= this.xrayLevel))
+      .sort((a, b) => b.level - a.level);
+    if (trackNodes.length > 0) {
+      const topTrack = trackNodes[0];
+      if (this.elevatedBridgeRamps.has(`${tile.gx},${tile.gz},${topTrack.level}`)) {
+        return 'bridge_ramp';
+      }
+      if (topTrack.isWater && topTrack.level > this.getSurfaceLevel(tile)) {
+        return 'bridge_flat';
+      }
+      return 'track';
+    }
     if (this.isTunnel(tile.gx, tile.gz)) return 'tunnel';
     return null;
+  }
+
+  private isSubTileClearOnTrackOrRoad(
+    tile: TileData,
+    type: PropType,
+    ox: number,
+    oz: number,
+  ): boolean {
+    if (!isSubTilePropType(type)) return false;
+    if (tile.kind === 'water' || tile.rampDir !== null) return false;
+    const surfLvl = this.getSurfaceLevel(tile);
+    const trackNode = this.tracks.getNodeAt(tile.gx, tile.gz, surfLvl);
+    const roadNode = this.roads.getNode(tile.gx, tile.gz, surfLvl);
+    if (!trackNode && !roadNode) return true;
+    if (trackNode?.isTunnel || roadNode?.isWater || roadNode?.rampDir) return false;
+    if (type === 'fence_corner') return false;
+
+    let blocksNS = false;
+    let blocksEW = false;
+    if (trackNode) {
+      const dirs = TRACK_DIRS.filter((d) => this.tracks.getConnectedNeighbor(trackNode, d) !== null);
+      if (dirs.length === 0) return false;
+      for (const d of dirs) {
+        if (d.key === 'N' || d.key === 'S') blocksNS = true;
+        if (d.key === 'E' || d.key === 'W') blocksEW = true;
+      }
+    }
+    if (roadNode) {
+      const dirs = this.roads.getConnectedNeighbors(roadNode);
+      if (dirs.length === 0) return false;
+      for (const nb of dirs) {
+        if (nb.dir === 'N' || nb.dir === 'S') blocksNS = true;
+        if (nb.dir === 'E' || nb.dir === 'W') blocksEW = true;
+      }
+    }
+
+    // Curves / T / + / crossings leave no safe margin for trackside props
+    if (blocksNS && blocksEW) return false;
+
+    if (isDetailPropType(type) && isFenceVariant(type)) {
+      if (blocksNS && Math.abs(oz) > 0.25) return false;
+      if (blocksEW && Math.abs(ox) > 0.25) return false;
+      return true;
+    }
+
+    // Small props (lanterns, benches, bushes, flowers, rocks) must sit on outer grass margin (>= 0.28)
+    if (blocksNS && Math.abs(ox) < 0.28) return false;
+    if (blocksEW && Math.abs(oz) < 0.28) return false;
+    return true;
   }
 
   private setPreviewInvalidTint(invalid: boolean): void {
@@ -944,12 +1209,14 @@ export class DioramaScene {
       return;
     }
     const isCross = this.structurePreviewKind === 'level_crossing';
+    const isFootbridge = this.structurePreviewKind === 'footbridge';
     const isSubTilePreview = isSubTilePropType(this.structurePreviewKind);
     const world = this.gridToWorld(tile.gx, tile.gz);
     const snap = isSubTilePreview
       ? this.computeSubTileSnap(this.structurePreviewKind as LampPropType | DetailPropType, world, this.lastHoveredPoint)
       : { ox: 0, oz: 0 };
-    const autoCrossRot = isCross ? this.getCrossingRotationForTile(tile) : undefined;
+    const crossLvl = isCross ? this.getCrossingLevelForTile(tile) : this.getSurfaceLevel(tile);
+    const autoCrossRot = isCross ? this.getCrossingRotationForTile(tile, crossLvl) : undefined;
     const rotY =
       autoCrossRot !== undefined
         ? autoCrossRot
@@ -959,15 +1226,26 @@ export class DioramaScene {
             ? this.lampRotStep * (Math.PI / 4)
             : this.placementRotStep * (Math.PI / 2);
 
-    const hasTrack = this.tracks.hasNode(tile.gx, tile.gz, this.getSurfaceLevel(tile));
+    const hasTrack = this.tracks.hasNode(tile.gx, tile.gz, crossLvl);
+    const hasRoad = this.roads.hasNode(tile.gx, tile.gz, this.getSurfaceLevel(tile));
+    const isCrossRamp =
+      isCross &&
+      (this.elevatedBridgeRamps.has(`${tile.gx},${tile.gz},${crossLvl}`) ||
+        (crossLvl === this.getSurfaceLevel(tile) && tile.rampDir !== null));
+    const safeSubTileOnPath =
+      isSubTilePreview &&
+      (hasTrack || hasRoad) &&
+      this.isSubTileClearOnTrackOrRoad(tile, this.structurePreviewKind, snap.ox, snap.oz);
     const isInvalid = isCross
-      ? !hasTrack || tile.rampDir !== null || Boolean(tile.prop)
-      : tile.kind === 'water' ||
-        tile.kind === 'summit' ||
-        hasTrack ||
-        Boolean(tile.prop && (!isSubTilePreview || !isSubTilePropType(tile.prop.type))) ||
-        (this.structurePreviewKind === 'train_station' && !this.canOccupyPartner(tile, rotY)) ||
-        (isSubTilePreview && this.hasLampAtOffset(tile, snap.ox, snap.oz));
+      ? !hasTrack || isCrossRamp || Boolean(tile.prop)
+      : isFootbridge
+        ? tile.kind !== 'water' || hasTrack || hasRoad || Boolean(tile.prop)
+        : tile.kind === 'water' ||
+          tile.kind === 'summit' ||
+          ((hasTrack || hasRoad) && !safeSubTileOnPath) ||
+          Boolean(tile.prop && (!isSubTilePreview || !canHostSubTileProps(tile.prop.type))) ||
+          (this.structurePreviewKind === 'train_station' && !this.canOccupyPartner(tile, rotY)) ||
+          (isSubTilePreview && this.hasLampAtOffset(tile, snap.ox, snap.oz));
 
     if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
       const isCherry = (tile.gx + tile.gz) % 3 === 0;
@@ -975,7 +1253,12 @@ export class DioramaScene {
       this.previewPineTree.visible = !isCherry;
     }
     this.setPreviewInvalidTint(isInvalid);
-    this.structurePreviewGroup.position.set(world.x + snap.ox, tile.topY, world.z + snap.oz);
+    const previewY = isFootbridge
+      ? 0.36
+      : isCross && (crossLvl > this.getSurfaceLevel(tile) || tile.kind === 'water')
+        ? 0.36 + (crossLvl - 1) * LEVEL_STEP + 0.025
+        : tile.topY;
+    this.structurePreviewGroup.position.set(world.x + snap.ox, previewY, world.z + snap.oz);
     this.structurePreviewGroup.rotation.y = rotY;
     this.structurePreviewGroup.visible = true;
   }
@@ -1097,6 +1380,7 @@ export class DioramaScene {
         this.applyTileCornerRamp(tile, cornerMatch.dir, cornerMatch.highY);
       }
       this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
       this.updateRampPreview(tile);
       return true;
@@ -1123,6 +1407,7 @@ export class DioramaScene {
       this.applyTileRamp(tile, dir, highY);
     }
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     this.updateRampPreview(tile);
     return true;
@@ -1221,7 +1506,11 @@ export class DioramaScene {
     if (!added) return null;
 
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
+    if (this.roads.hasNode(tile.gx, tile.gz, targetLvl) && !tile.prop) {
+      this.placeProp(tile, 'level_crossing', true, undefined, undefined, undefined, targetLvl);
+    }
     return targetLvl;
   }
 
@@ -1277,6 +1566,7 @@ export class DioramaScene {
     if (!added) return null;
 
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     return targetLvl;
   }
@@ -1338,6 +1628,7 @@ export class DioramaScene {
     }
 
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     this.updateRampPreview(tile);
     return true;
@@ -1367,7 +1658,17 @@ export class DioramaScene {
     );
     if (added && rebuildNow) {
       this.syncRampsAndTracks();
-    this.refreshWaterTileCoords();
+      this.syncRoads();
+      this.refreshWaterTileCoords();
+      // Auto-place animated level crossing (without stepping stones) when a flat rail crosses a road
+      if (
+        tile.kind !== 'water' &&
+        tile.rampDir === null &&
+        !tile.prop &&
+        this.roads.hasNode(tile.gx, tile.gz, lvl)
+      ) {
+        this.placeProp(tile, 'level_crossing', true);
+      }
     }
     return added;
   }
@@ -1410,6 +1711,7 @@ export class DioramaScene {
       this.placeTrack(upper, false);
     }
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     return true;
   }
@@ -1467,6 +1769,7 @@ export class DioramaScene {
       this.tracks.openTunnelDir(tile.gx, tile.gz, level, edgeChoice.key);
       if (rebuildNow) {
         this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
       }
       return true;
@@ -1508,6 +1811,7 @@ export class DioramaScene {
 
     if (rebuildNow) {
       this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     }
     return true;
@@ -1524,6 +1828,7 @@ export class DioramaScene {
       if (toNode && toNode.isTunnel && levelForKind(from.kind) <= lvl && from.rampDir === null) {
         this.tracks.openTunnelDir(to.gx, to.gz, lvl, d.opposite);
         this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
         return true;
       }
@@ -1531,9 +1836,32 @@ export class DioramaScene {
     return false;
   }
 
-  private getCrossingRotationForTile(tile: TileData): number {
+  private getCrossingLevelForTile(tile: TileData): number {
     const surfLvl = this.getSurfaceLevel(tile);
-    const node = this.tracks.getNodeAt(tile.gx, tile.gz, surfLvl);
+    if (
+      this.buildLevelLock !== null &&
+      this.tracks.hasNode(tile.gx, tile.gz, this.buildLevelLock) &&
+      this.roads.hasNode(tile.gx, tile.gz, this.buildLevelLock)
+    ) {
+      return this.buildLevelLock;
+    }
+    // Prefer highest level where both a flat rail and a road meet
+    const shared = this.tracks
+      .getNodesAt(tile.gx, tile.gz)
+      .filter(
+        (n) =>
+          !n.isTunnel &&
+          !this.elevatedBridgeRamps.has(`${tile.gx},${tile.gz},${n.level}`) &&
+          this.roads.hasNode(tile.gx, tile.gz, n.level),
+      )
+      .sort((a, b) => b.level - a.level);
+    if (shared.length > 0) return shared[0].level;
+    return surfLvl;
+  }
+
+  private getCrossingRotationForTile(tile: TileData, explicitLevel?: number): number {
+    const level = explicitLevel ?? this.getCrossingLevelForTile(tile);
+    const node = this.tracks.getNodeAt(tile.gx, tile.gz, level);
     if (!node) return 0;
     const east = this.tracks.getConnectedNeighbor(node, TRACK_DIRS.find((d) => d.key === 'E')!);
     const west = this.tracks.getConnectedNeighbor(node, TRACK_DIRS.find((d) => d.key === 'W')!);
@@ -1545,6 +1873,157 @@ export class DioramaScene {
     return ew && !ns ? Math.PI / 2 : 0;
   }
 
+  private syncBridgeCrossingsForTile(tile: TileData, level: number): void {
+    if (tile.prop) return;
+    const trackNode = this.tracks.getNodeAt(tile.gx, tile.gz, level);
+    if (!trackNode || trackNode.isTunnel) return;
+    if (this.elevatedBridgeRamps.has(`${tile.gx},${tile.gz},${level}`)) return;
+    if (level === this.getSurfaceLevel(tile) && tile.rampDir !== null) return;
+    const roadNode = this.roads.getNode(tile.gx, tile.gz, level);
+    if (!roadNode || roadNode.rampDir !== null) return;
+    this.placeProp(tile, 'level_crossing', true, undefined, undefined, undefined, level);
+  }
+
+  public placeRoad(tile: TileData): boolean {
+    if (tile.kind === 'summit') return false;
+    const targetLvl =
+      this.buildLevelLock !== null ? this.buildLevelLock : this.getSurfaceLevel(tile);
+    const hasPropBlocking =
+      Boolean(tile.prop && tile.prop.type !== 'level_crossing') &&
+      this.getSurfaceLevel(tile) === targetLvl;
+    if (hasPropBlocking) return false;
+
+    const surfLvl = this.getSurfaceLevel(tile);
+    const isBridge = targetLvl > surfLvl || (tile.kind === 'water' && targetLvl === 1);
+    let rampDir: RoadDir | null = null;
+    if (tile.rampDir && surfLvl === targetLvl) {
+      const [dx, dz] = tile.rampDir;
+      rampDir = dx > 0 ? 'E' : dx < 0 ? 'W' : dz > 0 ? 'S' : 'N';
+    }
+    const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, isBridge, rampDir);
+    if (!added) return false;
+    this.syncRoads();
+    // Rebuild viaducts if this road runs at or BELOW an existing viaduct so piers clear automatically
+    if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= targetLvl)) {
+      this.syncRampsAndTracks();
+    }
+    // Auto-couple level crossing if a flat rail track exists at the same level
+    if (!rampDir) {
+      this.syncBridgeCrossingsForTile(tile, targetLvl);
+    }
+    return true;
+  }
+
+  public placeRoadBridge(tile: TileData): boolean {
+    if (tile.kind === 'summit') return false;
+    const surfLvl = this.getSurfaceLevel(tile);
+    let targetLvl: number;
+    if (this.buildLevelLock !== null) {
+      targetLvl = Math.max(surfLvl, this.buildLevelLock);
+    } else if (tile.kind === 'water') {
+      targetLvl = 1;
+    } else {
+      // Match an adjacent elevated road bridge level if extending one, else +1 above surface
+      let adjElev = 0;
+      for (const [dx, dz] of [
+        [0, -1],
+        [0, 1],
+        [1, 0],
+        [-1, 0],
+      ]) {
+        for (const n of this.roads.getNodesAt(tile.gx + dx, tile.gz + dz)) {
+          if (n.isWater && n.level > surfLvl) adjElev = Math.max(adjElev, n.level);
+          if (n.rampDir && n.level + 1 > surfLvl) adjElev = Math.max(adjElev, n.level + 1);
+        }
+      }
+      targetLvl = Math.min(6, adjElev > 0 ? adjElev : surfLvl + 1);
+    }
+    const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, true, null);
+    if (!added) return false;
+    this.syncRoads();
+    // Rebuild viaduct/bridge railings & underpass piers cleanly
+    if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= targetLvl)) {
+      this.syncRampsAndTracks();
+    }
+    // Auto-place animated level crossing on bridge-over-bridge crossings!
+    this.syncBridgeCrossingsForTile(tile, targetLvl);
+    return true;
+  }
+
+  public placeRoadRamp(tile: TileData): boolean {
+    if (tile.kind === 'summit') return false;
+    const surfLvl = this.getSurfaceLevel(tile);
+    const targetLvl =
+      this.buildLevelLock !== null ? Math.max(surfLvl, this.buildLevelLock) : surfLvl;
+    if (targetLvl >= 6) return false;
+    const dirs: RoadDir[] = ['N', 'E', 'S', 'W'];
+    const rampDir = dirs[this.rampRotStep % 4];
+    const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, true, rampDir);
+    if (!added) return false;
+    this.syncRoads();
+    return true;
+  }
+
+  public syncRoads(): void {
+    // Keep ground-level roads synchronized with manual/auto terrain ramps
+    for (const node of this.roads.getAllNodes()) {
+      if (node.isWater) continue;
+      const tile = this.tiles[node.gx]?.[node.gz];
+      if (!tile || this.getSurfaceLevel(tile) !== node.level) continue;
+      if (tile.rampDir) {
+        const [dx, dz] = tile.rampDir;
+        node.rampDir = dx > 0 ? 'E' : dx < 0 ? 'W' : dz > 0 ? 'S' : 'N';
+      } else {
+        node.rampDir = null;
+      }
+    }
+    this.roads.rebuild((gx, gz, lvl) => this.tracks.hasNode(gx, gz, lvl));
+    this.cars.onNetworkChanged();
+  }
+
+  public setCarsEnabled(enabled: boolean): void {
+    this.cars.setEnabled(enabled);
+  }
+
+  public getCarsEnabled(): boolean {
+    return this.cars.isEnabled();
+  }
+
+  public toggleCarsEnabled(): boolean {
+    const next = !this.cars.isEnabled();
+    this.cars.setEnabled(next);
+    return next;
+  }
+
+  public removeRoadAt(tile: TileData): boolean {
+    if (this.tunnelXRayEnabled) {
+      if (this.roads.removeNode(tile.gx, tile.gz, this.xrayLevel)) {
+        this.syncRoads();
+        return true;
+      }
+      return false;
+    }
+    if (this.buildLevelLock !== null) {
+      if (this.roads.removeNode(tile.gx, tile.gz, this.buildLevelLock)) {
+        this.syncRoads();
+        return true;
+      }
+      return false;
+    }
+    // Auto mode: erase the HIGHEST road node on this tile first (elevated bridges above surface!)
+    const nodes = this.roads.getNodesAt(tile.gx, tile.gz);
+    if (nodes.length === 0) return false;
+    nodes.sort((a, b) => b.level - a.level);
+    const removed = this.roads.removeNode(tile.gx, tile.gz, nodes[0].level);
+    if (removed) {
+      this.syncRoads();
+      if (this.tracks.hasNode(tile.gx, tile.gz, nodes[0].level)) {
+        this.syncRampsAndTracks();
+      }
+    }
+    return removed;
+  }
+
   public placeProp(
     tile: TileData,
     type: PropType,
@@ -1552,18 +2031,31 @@ export class DioramaScene {
     explicitRotY?: number,
     explicitOffset?: { ox: number; oz: number },
     clickPoint?: THREE.Vector3 | null,
+    explicitLevel?: number,
   ): boolean {
     const surfLvl = this.getSurfaceLevel(tile);
     const hasTrack = this.tracks.hasNode(tile.gx, tile.gz, surfLvl);
     if (type === 'level_crossing') {
-      if (!hasTrack || tile.rampDir !== null || tile.prop) {
+      const crossLvl = explicitLevel ?? this.getCrossingLevelForTile(tile);
+      const trackNode = this.tracks.getNodeAt(tile.gx, tile.gz, crossLvl);
+      const isRampHere =
+        this.elevatedBridgeRamps.has(`${tile.gx},${tile.gz},${crossLvl}`) ||
+        (crossLvl === surfLvl && tile.rampDir !== null);
+      if (!trackNode || trackNode.isTunnel || isRampHere || tile.prop) {
         return false;
       }
       const world = this.gridToWorld(tile.gx, tile.gz);
-      const { group, arms, lampMat } = createLevelCrossingMesh();
-      group.position.set(world.x, tile.topY + 0.015, world.z);
+      const onRoad = this.roads.hasNode(tile.gx, tile.gz, crossLvl);
+      const { group, arms, lampMat } = createLevelCrossingMesh(onRoad);
+      const isElevated = crossLvl > surfLvl || tile.kind === 'water';
+      const yPos = isElevated
+        ? 0.36 + (crossLvl - 1) * LEVEL_STEP + 0.025
+        : tile.topY + 0.015;
+      group.position.set(world.x, yPos, world.z);
       group.rotation.y =
-        explicitRotY !== undefined ? explicitRotY : this.getCrossingRotationForTile(tile);
+        explicitRotY !== undefined
+          ? explicitRotY
+          : this.getCrossingRotationForTile(tile, crossLvl);
       const initialScale = animate ? 0.01 : 1;
       group.scale.setScalar(initialScale);
       this.root.add(group);
@@ -1579,17 +2071,50 @@ export class DioramaScene {
       return true;
     }
 
+    if (type === 'footbridge') {
+      if (tile.kind !== 'water' || hasTrack || tile.prop) {
+        return false;
+      }
+      const world = this.gridToWorld(tile.gx, tile.gz);
+      const { group, glowMat, light } = createFootbridgeMesh();
+      group.position.set(world.x, 0.36, world.z);
+      group.rotation.y =
+        explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
+      const initialScale = animate ? 0.01 : 1;
+      group.scale.setScalar(initialScale);
+      this.root.add(group);
+      tile.prop = {
+        type,
+        mesh: group,
+        spawnAge: animate ? 0 : 0.35,
+        phase: (tile.gx * 1.7 + tile.gz * 2.3) % (Math.PI * 2),
+        light,
+        glowMat,
+      };
+      return true;
+    }
+
     // Safety guard: when a fixed build level is locked, keep grounded props on matching terrain
     if (this.buildLevelLock !== null && surfLvl !== this.buildLevelLock) {
       return false;
     }
 
+    const hasRoad = this.roads.hasNode(tile.gx, tile.gz, surfLvl);
     const isSubTile = isSubTilePropType(type);
+    const earlySnap =
+      isSubTile && (hasTrack || hasRoad)
+        ? explicitOffset
+          ? { ox: explicitOffset.ox, oz: explicitOffset.oz }
+          : this.computeSubTileSnap(type, this.gridToWorld(tile.gx, tile.gz), clickPoint)
+        : null;
+    const safeSubTileOnPath =
+      earlySnap !== null &&
+      this.isSubTileClearOnTrackOrRoad(tile, type, earlySnap.ox, earlySnap.oz);
     if (
       tile.kind === 'water' ||
       tile.kind === 'summit' ||
-      hasTrack ||
-      (tile.prop && (!isSubTile || !isSubTilePropType(tile.prop.type)))
+      ((hasTrack || hasRoad) && !safeSubTileOnPath) ||
+      (tile.prop && (!isSubTile || !canHostSubTileProps(tile.prop.type)))
     ) {
       return false;
     }
@@ -1609,6 +2134,14 @@ export class DioramaScene {
           : this.autoRotateTrees
             ? Math.random() * Math.PI * 2
             : this.placementRotStep * (Math.PI / 2);
+      mesh.scale.setScalar(initialScale);
+      this.root.add(mesh);
+      tile.prop = { type, mesh, spawnAge: initialAge, phase };
+    } else if (type === 'lavender_field') {
+      const mesh = createDetailVariantMesh('lavender_field');
+      mesh.position.set(world.x, tile.topY, world.z);
+      mesh.rotation.y =
+        explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
       mesh.scale.setScalar(initialScale);
       this.root.add(mesh);
       tile.prop = { type, mesh, spawnAge: initialAge, phase };
@@ -1662,6 +2195,9 @@ export class DioramaScene {
       } else {
         if (!tile.extraLamps) tile.extraLamps = [];
         tile.extraLamps.push(entry);
+        if (tile.prop.type === 'lavender_field') {
+          this.refreshLavenderFit(tile);
+        }
       }
     } else {
       const rotY =
@@ -1728,6 +2264,73 @@ export class DioramaScene {
     tile.prop = undefined;
   }
 
+  private refreshLavenderFit(tile: TileData): void {
+    const prop = tile.prop;
+    if (!prop || prop.type !== 'lavender_field') return;
+    const world = this.gridToWorld(tile.gx, tile.gz);
+    const mesh = prop.mesh;
+
+    // Collect which of the 4 world edges of this tile have a fence/corner/gate
+    let wNegX = false;
+    let wPosX = false;
+    let wNegZ = false;
+    let wPosZ = false;
+    for (const extra of tile.extraLamps ?? []) {
+      if (!isDetailPropType(extra.type) || !isFenceVariant(extra.type)) continue;
+      const ox = extra.offsetX ?? 0;
+      const oz = extra.offsetZ ?? 0;
+      if (ox < -0.2) wNegX = true;
+      if (ox > 0.2) wPosX = true;
+      if (oz < -0.2) wNegZ = true;
+      if (oz > 0.2) wPosZ = true;
+    }
+
+    // Rotate fenced world edges into the lavender mesh's local space (rows run along local Z)
+    const rotY = mesh.rotation.y;
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    let lNegX = false;
+    let lPosX = false;
+    let lNegZ = false;
+    let lPosZ = false;
+    const markWorldEdge = (nx: number, nz: number) => {
+      const lx = nx * cos - nz * sin;
+      const lz = nx * sin + nz * cos;
+      if (lx < -0.5) lNegX = true;
+      else if (lx > 0.5) lPosX = true;
+      else if (lz < -0.5) lNegZ = true;
+      else if (lz > 0.5) lPosZ = true;
+    };
+    if (wNegX) markWorldEdge(-1, 0);
+    if (wPosX) markWorldEdge(1, 0);
+    if (wNegZ) markWorldEdge(0, -1);
+    if (wPosZ) markWorldEdge(0, 1);
+
+    // Inset ONLY fenced sides so unfenced sides remain 100% seamless across adjacent tiles
+    const insetZ = 0.14;
+    const insetX = 0.10;
+    const minX = -0.5 + (lNegX ? insetX : 0);
+    const maxX = 0.5 - (lPosX ? insetX : 0);
+    const minZ = -0.5 + (lNegZ ? insetZ : 0);
+    const maxZ = 0.5 - (lPosZ ? insetZ : 0);
+
+    const fitScaleX = Math.max(0.5, maxX - minX);
+    const fitScaleZ = Math.max(0.5, maxZ - minZ);
+    const localCenterX = (minX + maxX) * 0.5;
+    const localCenterZ = (minZ + maxZ) * 0.5;
+
+    // Convert local center shift back into world space
+    const shiftWorldX = localCenterX * cos + localCenterZ * sin;
+    const shiftWorldZ = -localCenterX * sin + localCenterZ * cos;
+
+    mesh.userData.fitScaleX = fitScaleX;
+    mesh.userData.fitScaleZ = fitScaleZ;
+    mesh.position.set(world.x + shiftWorldX, tile.topY, world.z + shiftWorldZ);
+    if (prop.spawnAge >= 0.35) {
+      mesh.scale.set(fitScaleX, 1, fitScaleZ);
+    }
+  }
+
   private removeClosestLamp(tile: TileData, clickPoint?: THREE.Vector3 | null): boolean {
     const lamps = this.getTileLamps(tile);
     if (lamps.length === 0) return false;
@@ -1757,6 +2360,9 @@ export class DioramaScene {
       tile.extraLamps = tile.extraLamps.filter((l) => l !== target);
       if (tile.extraLamps.length === 0) tile.extraLamps = undefined;
     }
+    if (tile.prop?.type === 'lavender_field') {
+      this.refreshLavenderFit(tile);
+    }
     return true;
   }
 
@@ -1776,6 +2382,7 @@ export class DioramaScene {
           if (lx * chosen.dx + lz * chosen.dz >= 0.16) {
             if (this.tracks.closeTunnelDir(tile.gx, tile.gz, this.xrayLevel, chosen.key)) {
               this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
               return true;
             }
@@ -1785,11 +2392,16 @@ export class DioramaScene {
       // Otherwise remove the track node or prop on the selected X-Ray level
       if (this.tracks.removeNode(tile.gx, tile.gz, this.xrayLevel, false)) {
         this.syncRampsAndTracks();
-    this.refreshWaterTileCoords();
+        this.syncRoads();
+        this.refreshWaterTileCoords();
+        return true;
+      }
+      if (this.roads.removeNode(tile.gx, tile.gz, this.xrayLevel)) {
+        this.syncRoads();
         return true;
       }
       if (tile.prop && this.getSurfaceLevel(tile) === this.xrayLevel) {
-        if (isSubTilePropType(tile.prop.type)) {
+        if (isSubTilePropType(tile.prop.type) || (tile.extraLamps && tile.extraLamps.length > 0)) {
           return this.removeClosestLamp(tile, clickPoint);
         }
         this.clearPropWithPartner(tile);
@@ -1803,11 +2415,16 @@ export class DioramaScene {
       if (this.tracks.removeNode(tile.gx, tile.gz, this.buildLevelLock, false)) {
         this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${this.buildLevelLock}`);
         this.syncRampsAndTracks();
+        this.syncRoads();
         this.refreshWaterTileCoords();
         return true;
       }
+      if (this.roads.removeNode(tile.gx, tile.gz, this.buildLevelLock)) {
+        this.syncRoads();
+        return true;
+      }
       if (tile.prop && this.getSurfaceLevel(tile) === this.buildLevelLock) {
-        if (isSubTilePropType(tile.prop.type)) {
+        if (isSubTilePropType(tile.prop.type) || (tile.extraLamps && tile.extraLamps.length > 0)) {
           return this.removeClosestLamp(tile, clickPoint);
         }
         this.clearPropWithPartner(tile);
@@ -1818,10 +2435,14 @@ export class DioramaScene {
 
     // Surface mode: remove prop on top (closest lamp/detail if multiple), or surface track
     if (tile.prop) {
-      if (isSubTilePropType(tile.prop.type)) {
+      if (isSubTilePropType(tile.prop.type) || (tile.extraLamps && tile.extraLamps.length > 0)) {
         return this.removeClosestLamp(tile, clickPoint);
       }
       this.clearPropWithPartner(tile);
+      return true;
+    }
+
+    if (this.removeRoadAt(tile)) {
       return true;
     }
 
@@ -1836,6 +2457,7 @@ export class DioramaScene {
       if (this.tracks.removeNode(tile.gx, tile.gz, topLvl, false)) {
         this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${topLvl}`);
         this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
         return true;
       }
@@ -1844,6 +2466,7 @@ export class DioramaScene {
     if (this.tracks.removeNode(tile.gx, tile.gz, surfLvl, false)) {
       this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${surfLvl}`);
       this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
       return true;
     }
@@ -2012,6 +2635,7 @@ export class DioramaScene {
     this.gridSize = size;
     this.half = (size * TILE_SIZE) / 2;
     this.tracks.setGridSize(size);
+    this.roads.setGridSize(size);
     this.buildTabletopBase();
     this.buildTerrain(withStarterTerrain);
     // Recreate X-Ray grid with exact tile divisions (16, 20 or 24) instead of stretching 16 lines
@@ -2038,6 +2662,8 @@ export class DioramaScene {
     this.redoStack.length = 0;
     this.pendingBatchSnapshot = null;
     this.tracks.clearAll();
+    this.roads.clear();
+    this.cars.onNetworkChanged();
     if (mode === 'generative') {
       const usedSeed = (seed?.trim() || 'vale-cozy');
       this.currentSeed = usedSeed;
@@ -2209,32 +2835,71 @@ export class DioramaScene {
       if (node.isWater) bridges++;
     }
 
+    let roads = 0;
+    let roadBridges = 0;
+    for (const rNode of this.roads.getAllNodes()) {
+      roads++;
+      if (rNode.isWater) roadBridges++;
+    }
+
     let trees = 0;
     let lanterns = 0;
     let cottages = 0;
+    let lavender = 0;
+    let footbridges = 0;
+    let details = 0;
     const stations = {
       tea_house: false,
       bakery: false,
+      greenhouse: false,
       observatory: false,
       train_station: false,
+    };
+
+    const countEntry = (t: PropType) => {
+      if (isTreePropType(t)) trees++;
+      else if (isLampPropType(t)) lanterns++;
+      else if (t === 'lavender_field') lavender++;
+      else if (t === 'footbridge') footbridges++;
+      else if (isDetailPropType(t)) details++;
+      else if (t === 'cottage') cottages++;
+      else if (t === 'tea_house') stations.tea_house = true;
+      else if (t === 'bakery') stations.bakery = true;
+      else if (t === 'greenhouse') stations.greenhouse = true;
+      else if (t === 'observatory') stations.observatory = true;
+      else if (t === 'train_station') stations.train_station = true;
     };
 
     for (let x = 0; x < this.gridSize; x++) {
       for (let z = 0; z < this.gridSize; z++) {
         const tile = this.tiles[x][z];
         const p = tile.prop;
-        if (!p || p.isPartner) continue;
-        if (isTreePropType(p.type)) trees++;
-        else if (isLampPropType(p.type)) lanterns += 1 + (tile.extraLamps?.length ?? 0);
-        else if (p.type === 'cottage') cottages++;
-        else if (p.type === 'tea_house') stations.tea_house = true;
-        else if (p.type === 'bakery') stations.bakery = true;
-        else if (p.type === 'observatory') stations.observatory = true;
-        else if (p.type === 'train_station') stations.train_station = true;
+        if (p && !p.isPartner) {
+          countEntry(p.type);
+        }
+        if (tile.extraLamps) {
+          for (const extra of tile.extraLamps) {
+            countEntry(extra.type);
+          }
+        }
       }
     }
 
-    return { tracks, bridges, trees, lanterns, cottages, stations, isTwilight };
+    return {
+      tracks,
+      bridges,
+      roads,
+      roadBridges,
+      trees,
+      lanterns,
+      cottages,
+      lavender,
+      footbridges,
+      details,
+      carsActive: this.cars.getActiveCarCount() > 0,
+      stations,
+      isTwilight,
+    };
   }
 
   public sculptTerrain(tile: TileData, delta: 1 | -1): boolean {
@@ -2273,16 +2938,27 @@ export class DioramaScene {
     const oldSurfaceLvl = this.getSurfaceLevel(tile);
     const nextSurfaceLvl = nextKind === 'water' ? 1 : nextLvl;
     const surfaceNode = this.tracks.getNodeAt(tile.gx, tile.gz, oldSurfaceLvl);
+    const surfaceRoad = this.roads.getNode(tile.gx, tile.gz, oldSurfaceLvl);
+    const hasGroundedRoad =
+      surfaceRoad !== undefined && (!surfaceRoad.isWater || tile.kind === 'water');
+
+    if ((surfaceNode && !surfaceNode.isTunnel) || hasGroundedRoad) {
+      if (nextKind === 'summit') return false;
+      if (oldSurfaceLvl !== nextSurfaceLvl) {
+        if (surfaceNode && !surfaceNode.isTunnel && this.tracks.hasNode(tile.gx, tile.gz, nextSurfaceLvl)) {
+          return false;
+        }
+        if (hasGroundedRoad && this.roads.hasNode(tile.gx, tile.gz, nextSurfaceLvl)) {
+          return false;
+        }
+      }
+    }
 
     if (surfaceNode && !surfaceNode.isTunnel) {
-      if (nextKind === 'summit') return false;
       if (oldSurfaceLvl === nextSurfaceLvl) {
         // grass <-> water keeps surface level 1 and toggles bridge mode
         surfaceNode.isWater = nextKind === 'water';
       } else {
-        if (this.tracks.hasNode(tile.gx, tile.gz, nextSurfaceLvl)) {
-          return false;
-        }
         this.tracks.moveNodeLevel(
           tile.gx,
           tile.gz,
@@ -2291,6 +2967,21 @@ export class DioramaScene {
           nextKind === 'water',
         );
         this.train.relocateNodeLevel(tile.gx, tile.gz, oldSurfaceLvl, nextSurfaceLvl);
+      }
+    }
+
+    if (hasGroundedRoad && surfaceRoad) {
+      if (oldSurfaceLvl === nextSurfaceLvl) {
+        surfaceRoad.isWater = nextKind === 'water';
+        if (nextKind === 'water') surfaceRoad.rampDir = null;
+      } else {
+        this.roads.moveNodeLevel(
+          tile.gx,
+          tile.gz,
+          oldSurfaceLvl,
+          nextSurfaceLvl,
+          nextKind === 'water',
+        );
       }
     }
 
@@ -2305,6 +2996,7 @@ export class DioramaScene {
       this.syncSnowCapAndNeighbors(tile);
     }
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
     return true;
   }
@@ -2388,6 +3080,8 @@ export class DioramaScene {
       (gx, gz, lvl, moveDx, moveDz) => this.hasAdjacentStation(gx, gz, lvl, moveDx, moveDz),
       this.onStationStop,
     );
+    const carTrainState = this.train.getCinematicState();
+    this.cars.update(dt, elapsed, carTrainState.ready ? carTrainState.pos : null, effectiveLantern);
 
     for (let x = 0; x < this.gridSize; x++) {
       for (let z = 0; z < this.gridSize; z++) {
@@ -2418,7 +3112,9 @@ export class DioramaScene {
           prop.spawnAge = Math.min(0.35, prop.spawnAge + dt);
           const t = prop.spawnAge / 0.35;
           const s = this.easeOutBack(t);
-          prop.mesh.scale.set(s, s, s);
+          const fitX = (prop.mesh.userData.fitScaleX as number | undefined) ?? 1;
+          const fitZ = (prop.mesh.userData.fitScaleZ as number | undefined) ?? 1;
+          prop.mesh.scale.set(s * fitX, s, s * fitZ);
         }
 
         if (isTreePropType(prop.type)) {
@@ -2426,7 +3122,7 @@ export class DioramaScene {
           prop.mesh.rotation.x = Math.cos(elapsed * 1.2 + prop.phase) * 0.02;
         }
 
-        if (isLampPropType(prop.type) && prop.light && prop.glowMat) {
+        if ((isLampPropType(prop.type) || prop.type === 'footbridge') && prop.light && prop.glowMat) {
           prop.light.visible = effectiveLantern > 0.22;
           if (prop.light.visible) {
             const flicker = 0.92 + Math.sin(elapsed * 5.2 + prop.phase) * 0.08;
@@ -2439,12 +3135,13 @@ export class DioramaScene {
 
         if (prop.crossingArms && prop.crossingArms.length === 2) {
           const trainState = this.train.getCinematicState();
-          const dist = trainState.ready
-            ? Math.hypot(
-                trainState.pos.x - prop.mesh.position.x,
-                trainState.pos.z - prop.mesh.position.z,
-              )
-            : 99;
+          const dist =
+            trainState.ready && Math.abs(trainState.pos.y - prop.mesh.position.y) < 0.35
+              ? Math.hypot(
+                  trainState.pos.x - prop.mesh.position.x,
+                  trainState.pos.z - prop.mesh.position.z,
+                )
+              : 99;
           const closing = dist < 2.25;
           const targetAngle = closing ? 0.0 : 1.25;
           const cur = prop.crossingAngle ?? 1.25;
@@ -2621,6 +3318,7 @@ export class DioramaScene {
     const startWorld = this.gridToWorld(6, 4);
     this.train.setInitialPosition(startWorld.x, 0.385, startWorld.z);
     this.syncRampsAndTracks();
+    this.syncRoads();
     this.refreshWaterTileCoords();
   }
 
@@ -3229,6 +3927,7 @@ export class DioramaScene {
       props,
       tracks,
       manualRamps,
+      roads: this.roads.serialize(),
       summitVariants: summitVariants.length > 0 ? summitVariants : undefined,
     };
   }
@@ -3300,6 +3999,7 @@ export class DioramaScene {
     }
 
     this.tracks.clearAll();
+    this.roads.clear();
     for (const t of snap.tracks) {
       const tile = this.tiles[t.gx]?.[t.gz];
       if (!tile) continue;
@@ -3344,7 +4044,10 @@ export class DioramaScene {
         }
       }
     }
+    // Load roads BEFORE syncRampsAndTracks so viaducts see crossings on reload/undo/redo!
+    this.roads.loadFromSerialized(snap.roads, (gx, gz, lvl) => this.tracks.hasNode(gx, gz, lvl));
     this.syncRampsAndTracks();
+    this.cars.onNetworkChanged();
     this.refreshWaterTileCoords();
 
     for (const p of snap.props) {
@@ -3360,6 +4063,14 @@ export class DioramaScene {
             : undefined,
         );
       }
+    }
+
+    // Ensure elevated bridge/viaduct crossings also have their animated level_crossing gate on load!
+    for (const rNode of this.roads.getAllNodes()) {
+      if (rNode.rampDir) continue;
+      const tile = this.tiles[rNode.gx]?.[rNode.gz];
+      if (!tile || tile.prop) continue;
+      this.syncBridgeCrossingsForTile(tile, rNode.level);
     }
   }
 

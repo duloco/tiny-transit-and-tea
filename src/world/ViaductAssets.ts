@@ -91,13 +91,15 @@ function instantiateCached(parts: CachedMeshData[]): THREE.Group {
  * Adds the continuous top limestone deck, recessed ballast bed, cornice ledges,
  * and wooden post-and-rail safety railings along Z (length = 1.0 tile).
  */
-function addDeckAndRailings(push: PushFn, withLanterns = false): void {
+function addDeckAndRailings(push: PushFn, withLanterns = false, omitRailings = false): void {
   // Solid stone deck slab (top sits right at y = 0.0 so track rails rest cleanly at y = 0.025)
   push('stone', new THREE.BoxGeometry(0.90, 0.10, 1.0), [0, -0.05, 0]);
   // Subtle paler stone cornice band projecting slightly on both sides
   push('stoneLight', new THREE.BoxGeometry(0.98, 0.048, 1.0), [0, -0.005, 0]);
   // Dark under-cornice shadow lip
   push('stoneDark', new THREE.BoxGeometry(0.92, 0.024, 1.0), [0, -0.042, 0]);
+
+  if (omitRailings) return;
 
   // Wooden safety railings on both sides (+/- X)
   for (const sx of [-0.45, 0.45]) {
@@ -186,12 +188,12 @@ function addFullArchVault(push: PushFn, archDrop: number): void {
  * Deck + wooden safety railings ONLY (used for span tiles whose continuous arch vault
  * is generated once across the entire clear distance between adjacent piers).
  */
-export function createViaductDeckOnly(withLanterns = false): THREE.Group {
-  const key = `deck:${withLanterns ? 1 : 0}`;
+export function createViaductDeckOnly(withLanterns = false, omitRailings = false): THREE.Group {
+  const key = `deck:${withLanterns ? 1 : 0}:${omitRailings ? 1 : 0}`;
   let cached = spanCache.get(key);
   if (!cached) {
     const { push, build } = createCollector();
-    addDeckAndRailings(push, withLanterns);
+    addDeckAndRailings(push, withLanterns && !omitRailings, omitRailings);
     cached = build();
     spanCache.set(key, cached);
   }
@@ -300,12 +302,13 @@ export function createViaductAbutment(
   dropHeight = 1.25,
   withLanterns = false,
   hasUnderpass = false,
+  omitRailings = false,
 ): THREE.Group {
-  const key = `abut4:${Math.round(dropHeight * 100)}:${withLanterns ? 1 : 0}:${hasUnderpass ? 1 : 0}`;
+  const key = `abut4:${Math.round(dropHeight * 100)}:${withLanterns ? 1 : 0}:${hasUnderpass ? 1 : 0}:${omitRailings ? 1 : 0}`;
   let cached = spanCache.get(key);
   if (!cached) {
     const { push, build } = createCollector();
-    addDeckAndRailings(push, withLanterns);
+    addDeckAndRailings(push, withLanterns && !omitRailings, omitRailings);
 
     const h = Math.max(0.72, dropHeight);
     const topY = -0.09;
@@ -367,6 +370,7 @@ export function createViaductPier(
   isCorner = false,
   openEdgeDirs?: { dx: number; dz: number }[],
   underpassAxisRotY?: number,
+  omitRailings = false,
 ): THREE.Group {
   const { push, build } = createCollector();
   if (isCorner) {
@@ -375,7 +379,7 @@ export function createViaductPier(
     push('stoneLight', new THREE.BoxGeometry(0.98, 0.048, 0.98), [0, -0.005, 0]);
     push('stoneDark', new THREE.BoxGeometry(0.94, 0.024, 0.94), [0, -0.042, 0]);
 
-    if (openEdgeDirs && openEdgeDirs.length > 0) {
+    if (openEdgeDirs && openEdgeDirs.length > 0 && !omitRailings) {
       for (const d of openEdgeDirs) {
         const ry = Math.atan2(d.dx, d.dz);
         const ex = d.dx * 0.45;
@@ -400,7 +404,7 @@ export function createViaductPier(
       }
     }
   } else {
-    addDeckAndRailings(push, withLanterns);
+    addDeckAndRailings(push, withLanterns && !omitRailings, omitRailings);
   }
 
   const h = Math.max(0.76, dropHeight);

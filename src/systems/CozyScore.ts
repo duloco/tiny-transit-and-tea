@@ -1,12 +1,19 @@
 export interface WorldStats {
   tracks: number;
   bridges: number;
+  roads: number;
+  roadBridges: number;
   trees: number;
   lanterns: number;
   cottages: number;
+  lavender: number;
+  footbridges: number;
+  details: number;
+  carsActive: boolean;
   stations: {
     tea_house: boolean;
     bakery: boolean;
+    greenhouse: boolean;
     observatory: boolean;
     train_station: boolean;
   };
@@ -80,6 +87,30 @@ export const POSTCARDS: PostcardDef[] = [
     hint: 'Dizem que puxar a corda do apito cinco vezes desperta um segredo nos trilhos...',
     check: (s) => Boolean(s.shinkansenActive),
   },
+  {
+    id: 'sunday_drive',
+    title: 'Passeio de Domingo',
+    sender: 'Motorista Arthur',
+    message: 'Rodar devagar pelas estradinhas vendo o trem cruzar a cancela é pura paz!',
+    hint: 'Construa pelo menos 6 trechos de estrada com os carros antigos ativos.',
+    check: (s) => s.roads >= 6 && s.carsActive,
+  },
+  {
+    id: 'lavender_breeze',
+    title: 'Brisa de Lavanda',
+    sender: 'Florista Amélie',
+    message: 'O perfume lilás dos campos floridos invadiu toda a plataforma da estação!',
+    hint: 'Plante pelo menos 3 Campos de Lavanda (ou combine 1 Campo de Lavanda com a Estufa).',
+    check: (s) => s.lavender >= 3 || (s.lavender >= 1 && s.stations.greenhouse),
+  },
+  {
+    id: 'footbridge_stroll',
+    title: 'Travessia sobre o Riacho',
+    sender: 'Viajante Sofia',
+    message: 'Cruzar a pontezinha rústica de madeira ao entardecer virou meu caminho favorito.',
+    hint: 'Coloque uma Ponte de Pedestres sobre a água.',
+    check: (s) => s.footbridges >= 1,
+  },
 ];
 
 export class CozyScore {
@@ -102,11 +133,17 @@ export class CozyScore {
     this.score =
       stats.tracks * 1 +
       stats.bridges * 3 +
+      stats.roads * 1 +
+      stats.roadBridges * 2 +
       stats.trees * 2 +
       stats.lanterns * 3 +
       stats.cottages * 5 +
+      stats.lavender * 3 +
+      stats.footbridges * 4 +
+      stats.details * 1 +
       (stats.stations.tea_house ? 8 : 0) +
       (stats.stations.bakery ? 8 : 0) +
+      (stats.stations.greenhouse ? 8 : 0) +
       (stats.stations.observatory ? 8 : 0) +
       (stats.stations.train_station ? 12 : 0);
 
