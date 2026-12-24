@@ -262,6 +262,7 @@ export class DioramaScene {
   private readonly bridgePreviewMesh: THREE.Mesh;
   private bridgePreviewMode: 'flat' | 'overpass' | null = null;
   private readonly trackPreviewGroup = new THREE.Group();
+  private readonly trackPreviewBridgeGroup = new THREE.Group();
   private trackPreviewEnabled = false;
   private readonly roadPreviewGroup = new THREE.Group();
   private readonly roadPreviewBridgeGroup = new THREE.Group();
@@ -269,6 +270,10 @@ export class DioramaScene {
   private readonly tunnelPreviewGroup = new THREE.Group();
   private tunnelPreviewEnabled = false;
   private tunnelGridHelper: THREE.GridHelper;
+  private levelLockFloorRing: THREE.Mesh;
+  private levelLockFloorMat: THREE.MeshBasicMaterial;
+  private levelLockCornerLines: THREE.LineSegments;
+  private levelLockLineMat: THREE.LineBasicMaterial;
   private readonly undergroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.36);
   private tunnelXRayEnabled = false;
   private tunnelFpvCutout = false;
@@ -458,6 +463,41 @@ export class DioramaScene {
     this.tunnelGridHelper.visible = false;
     this.root.add(this.tunnelGridHelper);
 
+    this.levelLockFloorMat = new THREE.MeshBasicMaterial({
+      color: 0xfff4d6,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.levelLockFloorRing = new THREE.Mesh(hoverGeo, this.levelLockFloorMat);
+    this.levelLockFloorRing.visible = false;
+    this.root.add(this.levelLockFloorRing);
+
+    const cornerOff = 0.46 * Math.SQRT1_2; // Matches exact outer corners of hoverGeo square
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [
+          -cornerOff, 0, -cornerOff, -cornerOff, 1, -cornerOff,
+          cornerOff, 0, -cornerOff, cornerOff, 1, -cornerOff,
+          cornerOff, 0, cornerOff, cornerOff, 1, cornerOff,
+          -cornerOff, 0, cornerOff, -cornerOff, 1, cornerOff,
+        ],
+        3,
+      ),
+    );
+    this.levelLockLineMat = new THREE.LineBasicMaterial({
+      color: 0xfff4d6,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    this.levelLockCornerLines = new THREE.LineSegments(lineGeo, this.levelLockLineMat);
+    this.levelLockCornerLines.visible = false;
+    this.root.add(this.levelLockCornerLines);
+
     this.structurePreviewGroup.visible = false;
     this.root.add(this.structurePreviewGroup);
 
@@ -503,6 +543,39 @@ export class DioramaScene {
       rail.position.set(rx, 0.05, 0);
       this.trackPreviewGroup.add(rail);
     }
+    // Stone viaduct deck + cozy railings shown when placing a track above ground level (locked level > surface)
+    const pDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xd6cfc2,
+      transparent: true,
+      opacity: 0.5,
+      roughness: 0.88,
+      depthWrite: false,
+    });
+    const pFenceMat = new THREE.MeshStandardMaterial({
+      color: 0x8c5e3a,
+      transparent: true,
+      opacity: 0.52,
+      roughness: 0.84,
+      depthWrite: false,
+    });
+    const pTrackDeck = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.08, 0.96), pDeckMat);
+    pTrackDeck.position.set(0, -0.02, 0);
+    this.trackPreviewBridgeGroup.add(pTrackDeck);
+    for (const fx of [-0.43, 0.43]) {
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.96), pFenceMat);
+      topRail.position.set(fx, 0.16, 0);
+      this.trackPreviewBridgeGroup.add(topRail);
+      const midRail = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.03, 0.96), pFenceMat);
+      midRail.position.set(fx, 0.09, 0);
+      this.trackPreviewBridgeGroup.add(midRail);
+      for (const fz of [-0.42, 0, 0.42]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.19, 0.045), pFenceMat);
+        post.position.set(fx, 0.095, fz);
+        this.trackPreviewBridgeGroup.add(post);
+      }
+    }
+    this.trackPreviewBridgeGroup.visible = false;
+    this.trackPreviewGroup.add(this.trackPreviewBridgeGroup);
     this.trackPreviewGroup.visible = false;
     this.root.add(this.trackPreviewGroup);
 
@@ -769,6 +842,8 @@ export class DioramaScene {
     this.lastHoveredPoint = hitPoint ?? null;
     if (!tile) {
       this.hoverIndicator.visible = false;
+      this.levelLockFloorRing.visible = false;
+      this.levelLockCornerLines.visible = false;
       this.rampPreviewMesh.visible = false;
       this.structurePreviewGroup.visible = false;
       this.bridgePreviewMesh.visible = false;
@@ -779,11 +854,44 @@ export class DioramaScene {
       return;
     }
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const xrayY = 0.36 + (this.xrayLevel - 1) * LEVEL_STEP + 0.025;
-    const hoverY = this.tunnelXRayEnabled ? xrayY : tile.topY + 0.025;
-    this.hoverIndicator.position.set(world.x, hoverY, world.z);
+    const surfLvl = this.getSurfaceLevel(tile);
+    const activePlaneLvl = this.tunnelXRayEnabled
+      ? this.xrayLevel
+      : this.buildLevelLock !== null
+        ? this.buildLevelLock
+        : null;
+    const planeY = activePlaneLvl !== null
+      ? 0.36 + (activePlaneLvl - 1) * LEVEL_STEP + 0.025
+      : tile.topY + 0.025;
+    const hoverMat = this.hoverIndicator.material as THREE.MeshBasicMaterial;
+    this.hoverIndicator.position.set(world.x, planeY, world.z);
     this.hoverIndicator.visible = true;
-    const activeLvl = this.tunnelXRayEnabled ? this.xrayLevel : this.getSurfaceLevel(tile);
+
+    if (this.buildLevelLock !== null && !this.tunnelXRayEnabled) {
+      const blocked = this.buildLevelLock < surfLvl;
+      const guideHex = blocked ? 0xe86b5e : 0xfff4d6;
+      hoverMat.color.setHex(guideHex);
+      this.levelLockFloorMat.color.setHex(guideHex);
+      this.levelLockLineMat.color.setHex(guideHex);
+      const groundY = tile.topY + 0.018;
+      const spanY = planeY - groundY;
+      if (Math.abs(spanY) > 0.08) {
+        this.levelLockFloorRing.position.set(world.x, groundY, world.z);
+        this.levelLockFloorRing.visible = true;
+        this.levelLockCornerLines.position.set(world.x, Math.min(groundY, planeY), world.z);
+        this.levelLockCornerLines.scale.set(1, Math.abs(spanY), 1);
+        this.levelLockCornerLines.visible = true;
+      } else {
+        this.levelLockFloorRing.visible = false;
+        this.levelLockCornerLines.visible = false;
+      }
+    } else {
+      hoverMat.color.setHex(0xfff4d6);
+      this.levelLockFloorRing.visible = false;
+      this.levelLockCornerLines.visible = false;
+    }
+
+    const activeLvl = this.tunnelXRayEnabled ? this.xrayLevel : surfLvl;
     const entryDir = this.tracks.isTJunction(tile.gx, tile.gz, activeLvl)
       ? this.train.getApproachEntryDir(this.tracks, tile.gx, tile.gz, activeLvl)
       : null;
@@ -878,20 +986,36 @@ export class DioramaScene {
   }
 
   private updateTrackPreview(tile: TileData | null): void {
-    if (!this.trackPreviewEnabled || !tile || tile.kind === 'summit' || tile.prop) {
+    if (!this.trackPreviewEnabled || !tile || tile.kind === 'summit') {
       this.trackPreviewGroup.visible = false;
       return;
     }
     const surfLvl = this.getSurfaceLevel(tile);
-    const targetLvl = this.tunnelXRayEnabled ? this.xrayLevel : surfLvl;
-    if (this.tracks.hasNode(tile.gx, tile.gz, targetLvl)) {
+    const targetLvl = this.tunnelXRayEnabled
+      ? this.xrayLevel
+      : this.buildLevelLock !== null
+        ? this.buildLevelLock
+        : surfLvl;
+    if (
+      targetLvl < surfLvl ||
+      targetLvl > 6 ||
+      (targetLvl === surfLvl && tile.prop) ||
+      this.tracks.hasNode(tile.gx, tile.gz, targetLvl)
+    ) {
       this.trackPreviewGroup.visible = false;
       return;
     }
+    const isBridgeStyle =
+      targetLvl > surfLvl ||
+      (tile.kind === 'water' && targetLvl === 1) ||
+      (Boolean(tile.hasStream) && targetLvl === surfLvl);
+    this.trackPreviewBridgeGroup.visible = isBridgeStyle;
+
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const baseSurfaceY = this.tunnelXRayEnabled
-      ? 0.36 + (targetLvl - 1) * LEVEL_STEP
-      : tile.topY;
+    const baseSurfaceY =
+      this.tunnelXRayEnabled || this.buildLevelLock !== null
+        ? 0.36 + (targetLvl - 1) * LEVEL_STEP
+        : tile.topY;
     // Align preview axis with an adjacent track on the same level if present
     let rotY = 0;
     for (const d of TRACK_DIRS) {
@@ -1879,16 +2003,28 @@ export class DioramaScene {
 
   public canPlaceTrack(tile: TileData): boolean {
     if (tile.kind === 'summit') return false;
-    const lvl = this.getSurfaceLevel(tile);
-    return !tile.prop && !this.tracks.hasNode(tile.gx, tile.gz, lvl);
+    const surfLvl = this.getSurfaceLevel(tile);
+    const lvl = this.buildLevelLock !== null ? this.buildLevelLock : surfLvl;
+    if (lvl < surfLvl || lvl > 6) return false;
+    if (lvl === surfLvl && tile.prop) return false;
+    return !this.tracks.hasNode(tile.gx, tile.gz, lvl);
   }
 
   public placeTrack(tile: TileData, rebuildNow = true): boolean {
     if (!this.canPlaceTrack(tile)) return false;
-    const lvl = this.getSurfaceLevel(tile);
+    const surfLvl = this.getSurfaceLevel(tile);
+    const lvl = this.buildLevelLock !== null ? this.buildLevelLock : surfLvl;
+    const isElevatedBridge = lvl > surfLvl;
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const isShallow = Boolean(tile.hasStream) && tile.kind !== 'water';
-    const trackY = tile.kind === 'water' ? 0.385 : isShallow ? tile.topY + 0.075 : tile.topY + 0.025;
+    const isShallow = !isElevatedBridge && Boolean(tile.hasStream) && tile.kind !== 'water';
+    const levelElev = 0.36 + (lvl - 1) * LEVEL_STEP;
+    const trackY = isElevatedBridge
+      ? levelElev + 0.025
+      : tile.kind === 'water'
+        ? 0.385
+        : isShallow
+          ? tile.topY + 0.075
+          : tile.topY + 0.025;
     const added = this.tracks.setNodeWorld(
       tile.gx,
       tile.gz,
@@ -1896,23 +2032,26 @@ export class DioramaScene {
       world.x,
       world.z,
       trackY,
-      tile.kind === 'water' || isShallow,
+      isElevatedBridge || tile.kind === 'water' || isShallow,
       false,
       false,
     );
     if (added && rebuildNow) {
-      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
+      if (tile.hasStream && lvl === surfLvl) this.streams.rebuild(this.tiles, this.gridSize);
       this.syncRampsAndTracks();
       this.syncRoads();
       this.refreshWaterTileCoords();
       // Auto-place animated level crossing (without stepping stones) when a flat rail crosses a road
       if (
+        lvl === surfLvl &&
         tile.kind !== 'water' &&
         tile.rampDir === null &&
         !tile.prop &&
         this.roads.hasNode(tile.gx, tile.gz, lvl)
       ) {
         this.placeProp(tile, 'level_crossing', true);
+      } else if (isElevatedBridge && this.roads.hasNode(tile.gx, tile.gz, lvl)) {
+        this.syncBridgeCrossingsForTile(tile, lvl);
       }
     }
     return added;

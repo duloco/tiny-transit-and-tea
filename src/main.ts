@@ -656,6 +656,11 @@ function paintTrackPath(
         } else if (prevTile && diorama.openTunnelBetween(prevTile, stepTile)) {
           changed = true;
         }
+      } else if (diorama.getBuildLevelLock() !== null) {
+        // Explicit build level locked: place track/bridge strictly on that level (never drop underneath!)
+        if (diorama.placeTrack(stepTile)) {
+          changed = true;
+        }
       } else {
         const stepLvl = diorama.getSurfaceLevel(stepTile);
         if (bridgeDragLevel !== null) {
@@ -745,21 +750,28 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
   }
   if (activeTool === 'track' || activeTool === 'tunnel') {
     const asTunnel = activeTool === 'tunnel';
+    const lockedLvl = !asTunnel ? diorama.getBuildLevelLock() : null;
     if (!asTunnel && !lastPaintedTile) {
-      // Starting a track click/drag: detect if ray hits an elevated viaduct deck first
-      const elevHit = diorama.getElevatedTrackAtRay(raycaster.ray, hoveredPoint);
-      if (elevHit) {
-        trackDragLevel = elevHit.level;
-        bridgeDragLevel = elevHit.level;
-        lastPaintedTile = elevHit.tile;
-        return;
+      if (lockedLvl !== null) {
+        trackDragLevel = lockedLvl;
+      } else {
+        // Starting a track click/drag: detect if ray hits an elevated viaduct deck first
+        const elevHit = diorama.getElevatedTrackAtRay(raycaster.ray, hoveredPoint);
+        if (elevHit) {
+          trackDragLevel = elevHit.level;
+          bridgeDragLevel = elevHit.level;
+          lastPaintedTile = elevHit.tile;
+          return;
+        }
+        trackDragLevel = diorama.getSurfaceLevel(tile);
       }
-      trackDragLevel = diorama.getSurfaceLevel(tile);
     }
     const activePlaneLvl =
-      !asTunnel && lastPaintedTile
-        ? bridgeDragLevel ?? (trackDragLevel !== null && trackDragLevel >= 2 ? trackDragLevel : null)
-        : null;
+      lockedLvl !== null
+        ? lockedLvl
+        : !asTunnel && lastPaintedTile
+          ? bridgeDragLevel ?? (trackDragLevel !== null && trackDragLevel >= 2 ? trackDragLevel : null)
+          : null;
     const targetTile =
       activePlaneLvl !== null
         ? diorama.getTileAtRayPlane(raycaster.ray, activePlaneLvl) ?? tile
