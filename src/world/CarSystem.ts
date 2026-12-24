@@ -61,6 +61,8 @@ export class CarSystem {
   private enabled = true;
   private xrayEnabled = false;
   private xrayLevel = 1;
+  private followCarIndex = 0;
+  private hiddenCarIndex: number | null = null;
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpAhead = new THREE.Vector3();
   private readonly tmpDir = new THREE.Vector3();
@@ -79,6 +81,62 @@ export class CarSystem {
 
   public getActiveCarCount(): number {
     return this.enabled ? this.cars.length : 0;
+  }
+
+  public cycleFollowCar(): number {
+    if (!this.enabled || this.cars.length === 0) return 0;
+    this.setCarHidden(false);
+    this.followCarIndex = (this.followCarIndex + 1) % this.cars.length;
+    return this.followCarIndex;
+  }
+
+  public setCarHidden(hidden: boolean): void {
+    if (this.hiddenCarIndex !== null && this.cars[this.hiddenCarIndex]) {
+      this.cars[this.hiddenCarIndex].mesh.visible =
+        !this.xrayEnabled || this.cars[this.hiddenCarIndex].curNode.level <= this.xrayLevel;
+    }
+    this.hiddenCarIndex = null;
+    if (hidden && this.cars.length > 0) {
+      const idx = ((this.followCarIndex % this.cars.length) + this.cars.length) % this.cars.length;
+      this.hiddenCarIndex = idx;
+      this.cars[idx].mesh.visible = false;
+    }
+  }
+
+  public getCinematicState(): {
+    ready: boolean;
+    pos: THREE.Vector3;
+    forward: THREE.Vector3;
+    inTunnel: boolean;
+    justTeleported: boolean;
+    index: number;
+    total: number;
+    kind: VintageCarKind;
+  } {
+    if (!this.enabled || this.cars.length === 0) {
+      return {
+        ready: false,
+        pos: this.tmpPos,
+        forward: this.tmpDir,
+        inTunnel: false,
+        justTeleported: false,
+        index: 0,
+        total: 0,
+        kind: 'sedan',
+      };
+    }
+    const idx = ((this.followCarIndex % this.cars.length) + this.cars.length) % this.cars.length;
+    const car = this.cars[idx];
+    return {
+      ready: true,
+      pos: car.pos,
+      forward: car.fwd,
+      inTunnel: false,
+      justTeleported: false,
+      index: idx,
+      total: this.cars.length,
+      kind: car.kind,
+    };
   }
 
   public setXRay(enabled: boolean, level: number): void {
@@ -239,11 +297,11 @@ export class CarSystem {
     arc2: number;
     totalLen: number;
   } {
-    // Ground cul-de-sac: wide R=0.27 loop concentric with 0.42 asphalt roundabout (100% inside 1x1 tile).
+    // Ground teardrop cul-de-sac: smooth R=0.21 loop concentric with bulbR=0.34 centered at s=+0.02.
     // Open bridge dead-end: compact R=0.115 turnaround inside stone parapets.
-    const R = isBridgeEnd ? 0.115 : 0.27;
-    const r1 = isBridgeEnd ? 0.12 : 0.22;
-    const sc = isBridgeEnd ? 0.08 : 0.04;
+    const R = isBridgeEnd ? 0.115 : 0.21;
+    const r1 = isBridgeEnd ? 0.12 : 0.24;
+    const sc = isBridgeEnd ? 0.08 : 0.02;
     const sumR = R + r1;
     const lat = LANE_OFFSET + r1;
     const ds = Math.sqrt(Math.max(0.0001, sumR * sumR - lat * lat));
@@ -367,7 +425,9 @@ export class CarSystem {
     const bob = car.curSpeed > 0.08 ? Math.abs(Math.sin(elapsed * 14 + car.phase)) * 0.0018 : 0;
     car.pos.copy(this.tmpPos);
     car.mesh.position.set(this.tmpPos.x, this.tmpPos.y + bob, this.tmpPos.z);
-    car.mesh.visible = !this.xrayEnabled || car.curNode.level <= this.xrayLevel;
+    const isHiddenForFpv =
+      this.hiddenCarIndex !== null && this.cars[this.hiddenCarIndex] === car;
+    car.mesh.visible = !isHiddenForFpv && (!this.xrayEnabled || car.curNode.level <= this.xrayLevel);
   }
 
   private shouldYieldForTrain(

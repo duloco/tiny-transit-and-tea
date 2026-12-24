@@ -119,6 +119,7 @@ export class TrackNetwork {
     gz: number,
     maxLevel: number,
   ) => { dx: number; dz: number }[] | null;
+  private isShallowStreamAt?: (gx: number, gz: number, level: number) => boolean;
   private gridSize = 16;
 
   public setRoadChecker(fn: (gx: number, gz: number, level: number) => boolean): void {
@@ -129,6 +130,10 @@ export class TrackNetwork {
     fn: (gx: number, gz: number, maxLevel: number) => { dx: number; dz: number }[] | null,
   ): void {
     this.getLowerRoadDirsAt = fn;
+  }
+
+  public setShallowStreamChecker(fn: (gx: number, gz: number, level: number) => boolean): void {
+    this.isShallowStreamAt = fn;
   }
   private readonly portalBadgeCache = new Map<string, THREE.SpriteMaterial>();
   private xrayEnabled = false;
@@ -508,13 +513,31 @@ export class TrackNetwork {
       // Fall through to check adjacent level (+/- 1) if this node is a ramp climbing over a tunnel/underpass!
     }
 
-    // 2. Adjacent level (+/- 1) connects ONLY via an actual ramp oriented along this direction
+    // 2. Adjacent level (+/- 1) connects ONLY via an actual ramp oriented so its HIGH end meets the upper node
+    //    and its LOW end meets the lower node (never connecting a cliff edge into the wrong end of a ramp!).
     if (!node.isTunnel) {
       for (const delta of [1, -1]) {
         const adj = this.nodes.get(this.key(nx, nz, node.level + delta));
         if (!adj || adj.isTunnel) continue;
-        const lower = delta === 1 ? node : adj;
-        if (lower.rampDir !== null && isParallel([dir.dx, dir.dz], lower.rampDir)) {
+        if (delta === 1) {
+          // Moving UP from node (lower) -> adj (upper): node's ramp MUST climb in direction `dir`
+          if (node.rampDir === null || node.rampDir[0] !== dir.dx || node.rampDir[1] !== dir.dz) {
+            continue;
+          }
+          // Upper node must not be a ramp whose HIGH end faces back into us
+          if (adj.rampDir !== null && adj.rampDir[0] === -dir.dx && adj.rampDir[1] === -dir.dz) {
+            continue;
+          }
+          return adj;
+        } else {
+          // Moving DOWN from node (upper) -> adj (lower): adj's ramp MUST climb in direction `-dir` (toward node!)
+          if (adj.rampDir === null || adj.rampDir[0] !== -dir.dx || adj.rampDir[1] !== -dir.dz) {
+            continue;
+          }
+          // Upper node must not be a ramp whose HIGH end faces down into adj
+          if (node.rampDir !== null && node.rampDir[0] === dir.dx && node.rampDir[1] === dir.dz) {
+            continue;
+          }
           return adj;
         }
       }
@@ -1439,11 +1462,9 @@ export class TrackNetwork {
       }
     };
 
-    // 2. HIGH MODULAR RAILWAY VIADUCT (level >= 2 / +1 and above)
-    //    - Pier spacing: every 3 tiles (`pier - span - span - pier`), skipping blocked tiles.
-    //    - Lanterns appear ONLY on piers (clean, classic silhouette).
-    //    - Continuous arch vaults are spanned across the exact gap between piers below in `buildContinuousViaductArches`.
-    if (node.level >= 2) {
+    // 2. HIGH MODULAR RAILWAY VIADUCT (level >= 2 / +1 and above, except shallow mountain streams)
+    const isShallowStream = Boolean(this.isShallowStreamAt?.(node.gx, node.gz, node.level));
+    if (node.level >= 2 && !isShallowStream) {
       // Find any lower non-tunnel track/bridge passing underneath (not just level - 1)
       let belowTrack: TrackNode | undefined;
       for (let lvl = node.level - 1; lvl >= 1; lvl--) {
@@ -1586,12 +1607,14 @@ export class TrackNetwork {
       return;
     }
 
-    // 3. FLAT TIMBER BRIDGE SECTION (level 0 / over river)
+    // 3. FLAT TIMBER BRIDGE SECTION (level 0 / over river, OR shallow timber bridge over mountain stream)
     pushGeo(bridgeGeos, new THREE.BoxGeometry(0.92, 0.075, 0.92), wx, deckY, wz);
 
-    // Timber pillars on cut-stone plinths + subtle diagonal knee braces
-    const groundY = 0.04;
-    const pilingH = Math.max(0.24, deckY - groundY - 0.035);
+    // Timber pillars on cut-stone plinths (short footings anchored into stream bed on elevated streams)
+    const groundY = isShallowStream ? deckY - 0.14 : 0.04;
+    const pilingH = isShallowStream
+      ? 0.12
+      : Math.max(0.24, deckY - groundY - 0.035);
     const offsets: [number, number][] = [
       [-0.33, -0.33],
       [0.33, -0.33],
@@ -1599,8 +1622,12 @@ export class TrackNetwork {
       [0.33, 0.33],
     ];
     for (const [ox, oz] of offsets) {
-      pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.13, 0.1, 0.13), wx + ox, groundY + 0.05, wz + oz);
-      pushGeo(woodGeos, new THREE.BoxGeometry(0.075, pilingH, 0.075), wx + ox, groundY + 0.08 + pilingH / 2, wz + oz);
+      if (isShallowStream) {
+        pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.11, 0.06, 0.11), wx + ox, deckY - 0.06, wz + oz);
+      } else {
+        pushGeo(stoneLightGeos, new THREE.BoxGeometry(0.13, 0.1, 0.13), wx + ox, groundY + 0.05, wz + oz);
+        pushGeo(woodGeos, new THREE.BoxGeometry(0.075, pilingH, 0.075), wx + ox, groundY + 0.08 + pilingH / 2, wz + oz);
+      }
     }
 
     addGuardrails(wy - 0.02);

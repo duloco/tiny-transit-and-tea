@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { TRACK_DIRS, TrackNetwork, type DirKey, type TrackNode } from './TrackNetwork';
 import {
   createCoalTender,
+  createDiningCarriage,
+  createFlowerCarriage,
+  createMailCarriage,
   createMariaFumacaLocomotive,
   createTeaCarriage,
 } from './MariaFumacaModel';
@@ -32,7 +35,7 @@ export class TrainSystem {
   private readonly steamCars: (THREE.Group | null)[] = [];
   private readonly shinkansenCars: THREE.Group[] = [];
   private trainStyle: TrainStyle = 'steam';
-  private readonly steamOffsets = [0, 0.66, 1.24];
+  private readonly steamOffsets = [0, 0.66, 1.24, 1.82, 2.40, 2.98];
   private readonly shinkansenOffsets = [0, 0.62, 1.2, 1.78, 2.36, 2.94];
   private readonly steamPuffs: SteamPuff[] = [];
   private chimneyAnchor: THREE.Object3D;
@@ -87,9 +90,12 @@ export class TrainSystem {
     this.chimneyAnchor = chimneyAnchor;
     const tender = createCoalTender();
     const carriage = createTeaCarriage(0x8e3b3a, 0xf3ead8);
+    const diningCar = createDiningCarriage();
+    const flowerCar = createFlowerCarriage();
+    const mailCar = createMailCarriage();
     const { leadCar, midCars, rearCar } = createShinkansenTrain();
 
-    this.steamCars.push(loco, tender, carriage, null, null, null);
+    this.steamCars.push(loco, tender, carriage, diningCar, flowerCar, mailCar);
     this.shinkansenCars.push(leadCar, ...midCars, rearCar);
 
     for (let i = 0; i < this.shinkansenCars.length; i++) {

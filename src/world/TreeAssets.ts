@@ -290,6 +290,87 @@ export function createTreeVariantMesh(variant: TreeVariant, seed = 0): THREE.Gro
 }
 
 /**
+ * Creates a single centered tree (no extra grove companions or floating bushes/stones)
+ * sized cleanly for placing on dry pond/stream banks.
+ */
+export function createSingleBankTreeMesh(variant: TreeVariant, seed = 0): THREE.Group {
+  const styleIdx = ((Math.abs(Math.floor(seed)) % 3) + 3) % 3;
+  const cacheKey = `bank_single:${variant}:${styleIdx}`;
+  let template = templateCache.get(cacheKey);
+  if (!template) {
+    const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
+    const push: PushFn = (key, geo, pos, rot, scale) => {
+      if (scale) geo.scale(scale[0], scale[1], scale[2]);
+      if (rot) {
+        geo.rotateX(rot[0]);
+        geo.rotateY(rot[1]);
+        geo.rotateZ(rot[2]);
+      }
+      if (pos) geo.translate(pos[0], pos[1], pos[2]);
+      const nonIdx = geo.index ? geo.toNonIndexed() : geo;
+      if (nonIdx !== geo) geo.dispose();
+      const list = buckets.get(key) ?? [];
+      list.push(nonIdx);
+      buckets.set(key, list);
+    };
+    const lean = styleIdx === 1 ? 0.04 : styleIdx === 2 ? -0.04 : 0.01;
+    const alt = styleIdx === 1;
+    if (variant === 'pine') {
+      addSinglePine(push, 0, 0, 0.88, lean, alt, 1.24);
+    } else if (variant === 'cypress') {
+      addSingleCypress(push, 0, 0, 0.86, lean, alt, 1.22);
+    } else if (variant === 'blossom') {
+      addSingleBlossom(push, 0, 0, 0.84, lean, alt);
+    } else if (variant === 'oak') {
+      addSingleOak(push, 0, 0, 0.82, lean, alt);
+    } else {
+      // Single compact weeping willow (no side bushes or stones)
+      const s = 0.68;
+      push('trunk', new THREE.CylinderGeometry(0.048 * s, 0.09 * s, 0.3 * s, 6), [0, 0.15 * s, 0], [0, 0, lean]);
+      push('trunk', new THREE.CylinderGeometry(0.035 * s, 0.052 * s, 0.24 * s, 6), [0.02, 0.34 * s, 0], [0, 0, -lean * 1.15]);
+      push('willow', new THREE.IcosahedronGeometry(0.24 * s, 0), [0, 0.51 * s, 0], undefined, [1.22, 0.76, 1.16]);
+      push('willowAlt', new THREE.IcosahedronGeometry(0.16 * s, 0), [-0.15 * s, 0.45 * s, 0.03 * s], undefined, [1.02, 0.84, 1.0]);
+      push('willow', new THREE.IcosahedronGeometry(0.16 * s, 0), [0.15 * s, 0.45 * s, -0.03 * s], undefined, [1.02, 0.84, 1.0]);
+      push('willowAlt', new THREE.IcosahedronGeometry(0.15 * s, 0), [0, 0.44 * s, 0.15 * s], undefined, [1.02, 0.82, 0.95]);
+      push('willow', new THREE.IcosahedronGeometry(0.15 * s, 0), [0, 0.44 * s, -0.15 * s], undefined, [1.02, 0.82, 0.95]);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + styleIdx * 0.4;
+        const r = 0.17 * s;
+        const h = (0.28 + (i % 2) * 0.06) * s;
+        push(
+          i % 2 === 0 ? 'willowAlt' : 'willow',
+          new THREE.CylinderGeometry(0.1 * s, 0.03 * s, h, 5),
+          [Math.cos(a) * r, 0.49 * s - h / 2, Math.sin(a) * r],
+          [Math.sin(a) * 0.08, a, -Math.cos(a) * 0.08],
+        );
+      }
+    }
+    template = [];
+    for (const [key, geos] of buckets.entries()) {
+      const merged = mergeGeometries(geos, false);
+      for (const geo of geos) geo.dispose();
+      if (!merged) continue;
+      merged.computeVertexNormals();
+      template.push({
+        geometry: merged,
+        material: MATS[key],
+        castShadow: true,
+      });
+    }
+    templateCache.set(cacheKey, template);
+  }
+  const group = new THREE.Group();
+  for (const part of template) {
+    const mesh = new THREE.Mesh(part.geometry, part.material);
+    mesh.castShadow = part.castShadow;
+    mesh.receiveShadow = true;
+    mesh.userData.sharedGeo = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/**
  * Generates real 3D thumbnail data URLs for the HUD tree selector buttons.
  * Uses a single temporary offscreen renderer and disposes it immediately after.
  */

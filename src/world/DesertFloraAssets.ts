@@ -462,6 +462,52 @@ export function getDesertFloraVariantCount(variant: DesertFloraVariant): number 
 }
 
 /**
+ * Standalone graceful palm cluster for placing directly on the dry bank of a
+ * desert stream/lagoon tile (no 2x1 sandy pool required).
+ * Local +Z faces toward the water so palms lean gently out over the pond.
+ */
+export function createBankPalmMesh(pair: boolean, seed = 0): THREE.Group {
+  const key = `bank_palm_${pair ? 'pair' : 'single'}_${Math.abs(seed) % 3}`;
+  let parts = templateCache.get(key);
+  if (!parts) {
+    const opaque: THREE.BufferGeometry[] = [];
+    const sVar = Math.abs(seed) % 3;
+    const hBase = 0.72 + sVar * 0.06;
+    if (pair) {
+      addPalmTree(opaque, -0.055, 0, -0.02, hBase, -0.08, 0.28, 0.16, 0.78, 7, true, sVar * 0.7);
+      addPalmTree(opaque, 0.075, 0, 0.015, hBase * 0.68, 0.18, 0.22, 0.12, 0.6, 6, false, 1.3 + sVar * 0.4);
+      addRock(opaque, 0.015, 0, -0.055, 0.042, C.pebble, 0.4, 0.62);
+      addDryGrassTuft(opaque, -0.085, 0, 0.04, 0.62, 0.9, C.scrubA);
+    } else {
+      addPalmTree(opaque, 0, 0, 0, hBase * 0.92, (sVar - 1) * 0.06, 0.28, 0.14, 0.72, 6, sVar !== 1, sVar * 0.9);
+      addRock(opaque, 0.055, 0, -0.03, 0.034, C.pebbleLight, 1.1, 0.6);
+    }
+    const merged = mergeGeometries(opaque, false);
+    for (const g of opaque) g.dispose();
+    parts = [];
+    if (merged) {
+      merged.computeVertexNormals();
+      parts.push({
+        geometry: merged,
+        material: opaqueMat,
+        castShadow: true,
+        receiveShadow: true,
+      });
+    }
+    templateCache.set(key, parts);
+  }
+  const group = new THREE.Group();
+  for (const p of parts) {
+    const mesh = new THREE.Mesh(p.geometry, p.material);
+    mesh.castShadow = p.castShadow;
+    mesh.receiveShadow = p.receiveShadow;
+    mesh.userData.sharedGeo = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/**
  * 2x1 exclusive Oasis template (anchor at x=0, partner at x=+1, matching train_station).
  * 3 distinct layouts:
  * - 0: Classic kidney pool with twin left palms + right curving palm + young rear palm

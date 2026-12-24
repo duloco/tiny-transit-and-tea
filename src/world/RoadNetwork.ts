@@ -639,37 +639,49 @@ export class RoadNetwork {
         continue;
       }
 
-      // 3) Isolated dot or single-connection Cul-de-sac turnaround (wider rustic curbless roundabout)
+      // 3) Isolated dot or single-connection Cul-de-sac turnaround (smooth solid teardrop, no green island)
       if (dirs.length <= 1) {
         const d = dirs.length === 1 ? dirs[0] : null;
-        const dVec = d ? DIR_OFFSETS[d] : null;
-        // Shift circle center slightly away from entry edge (+0.04) so a wider 0.42 radius stays 100% inside the 1x1 tile
-        const cx = x - (dVec ? dVec.dx * 0.04 : 0);
-        const cz = z - (dVec ? dVec.dz * 0.04 : 0);
-        const radius = 0.42;
-        pushR(COL.asphalt, new THREE.CylinderGeometry(radius, radius, ROAD_H, 24), [
-          cx,
-          y + ROAD_H * 0.5,
-          cz,
-        ]);
-        // Proportioned green grass island in center
-        pushR(COL.island, new THREE.CylinderGeometry(0.115, 0.12, ROAD_H + 0.008, 16), [
-          cx,
-          y + (ROAD_H + 0.008) * 0.5,
-          cz,
-        ]);
-        if (d) {
-          addArm(x, y, z, d, 0.5, false);
-          const isZ = d === 'N' || d === 'S';
-          const sign = d === 'S' || d === 'E' ? 1 : -1;
-          pushDash(
-            x + (isZ ? 0 : sign * 0.43),
-            y + ROAD_H + 0.004,
-            z + (isZ ? sign * 0.43 : 0),
-            isZ ? 0.028 : 0.09,
-            isZ ? 0.09 : 0.028,
-          );
+        if (!d) {
+          pushR(COL.asphalt, new THREE.CylinderGeometry(0.34, 0.34, ROAD_H, 24), [
+            x,
+            y + ROAD_H * 0.5,
+            z,
+          ]);
+          continue;
         }
+        // Build smooth teardrop in local XZ with road entry at +Z (z = +0.5, width ±HALF_W = ±0.22)
+        const bulbR = 0.34;
+        const bulbZ = -0.02;
+        const dropShape = new THREE.Shape();
+        dropShape.moveTo(-HALF_W, 0.5);
+        dropShape.lineTo(HALF_W, 0.5);
+        dropShape.bezierCurveTo(HALF_W, 0.32, bulbR, 0.16, bulbR, bulbZ);
+        dropShape.absarc(0, bulbZ, bulbR, 0, Math.PI, true);
+        dropShape.bezierCurveTo(-bulbR, 0.16, -HALF_W, 0.32, -HALF_W, 0.5);
+        dropShape.closePath();
+
+        const dropGeo = new THREE.ExtrudeGeometry(dropShape, {
+          depth: ROAD_H,
+          bevelEnabled: false,
+          curveSegments: 16,
+        });
+        // Map shape (x, y) -> world (x, z) with extrude going downward from top face y = ROAD_H
+        dropGeo.rotateX(Math.PI / 2);
+        dropGeo.translate(0, ROAD_H, 0);
+        const rotY =
+          d === 'S' ? 0 : d === 'N' ? Math.PI : d === 'E' ? Math.PI * 0.5 : -Math.PI * 0.5;
+        pushR(COL.asphalt, dropGeo, [x, y, z], [0, rotY, 0]);
+
+        const isZ = d === 'N' || d === 'S';
+        const sign = d === 'S' || d === 'E' ? 1 : -1;
+        pushDash(
+          x + (isZ ? 0 : sign * 0.42),
+          y + ROAD_H + 0.004,
+          z + (isZ ? sign * 0.42 : 0),
+          isZ ? 0.028 : 0.09,
+          isZ ? 0.09 : 0.028,
+        );
         continue;
       }
 
@@ -828,6 +840,11 @@ export class RoadNetwork {
         continue;
       }
 
+      if (dirs.length === 3 && !isRailCrossing) {
+        const throughZ = has.N && has.S;
+        pushDash(x, y + ROAD_H + 0.004, z, throughZ ? 0.028 : 0.14, throughZ ? 0.14 : 0.028);
+      }
+
       for (const d of dirs) {
         const isZ = d === 'N' || d === 'S';
         const sign = d === 'S' || d === 'E' ? 1 : -1;
@@ -839,6 +856,20 @@ export class RoadNetwork {
           new THREE.BoxGeometry(isZ ? ROAD_W : len + 0.02, ROAD_H, isZ ? len + 0.02 : ROAD_W),
           [cx, y + ROAD_H * 0.5, cz],
         );
+        // Draw crisp dashed center markings on T-junctions so blocks never look blank
+        if (dirs.length === 3 && !isRailCrossing) {
+          const throughZ = has.N && has.S;
+          const isMainArm = throughZ ? isZ : !isZ;
+          const dashOff = HALF_W + len * 0.55;
+          const dx = x + (isZ ? 0 : sign * dashOff);
+          const dz = z + (isZ ? sign * dashOff : 0);
+          if (isMainArm) {
+            pushDash(dx, y + ROAD_H + 0.004, dz, isZ ? 0.028 : 0.14, isZ ? 0.14 : 0.028);
+          } else {
+            // Short subtle branch dash leading into the main road
+            pushDash(dx, y + ROAD_H + 0.004, dz, isZ ? 0.028 : 0.11, isZ ? 0.11 : 0.028);
+          }
+        }
         // Flat vintage crosswalk stripes on 4-way intersections
         if (dirs.length === 4) {
           for (const o of [-0.14, -0.047, 0.047, 0.14]) {

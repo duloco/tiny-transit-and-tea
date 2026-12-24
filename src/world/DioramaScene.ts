@@ -10,7 +10,7 @@ import {
   getRoofWetAmount,
   type StructureKind,
 } from './StationAssets';
-import { createTreeVariantMesh, type TreeVariant } from './TreeAssets';
+import { createSingleBankTreeMesh, createTreeVariantMesh, type TreeVariant } from './TreeAssets';
 import { createLampVariantMesh, type LampVariant } from './LampAssets';
 import {
   createDetailVariantMesh,
@@ -21,6 +21,7 @@ import {
   type DetailVariant,
 } from './DetailAssets';
 import {
+  createBankPalmMesh,
   createDesertFloraMesh,
   getDesertFloraVariantCount,
   type DesertFloraVariant,
@@ -32,6 +33,7 @@ import {
 } from './AnimatedPropAssets';
 import { CarSystem } from './CarSystem';
 import { RoadNetwork, type RoadDir, type SerializedRoadNode } from './RoadNetwork';
+import { StreamNetwork, STREAM_VARIANT_LABELS } from './StreamNetwork';
 import { generateProceduralMap } from './MapGenerator';
 import type { WorldStats } from '../systems/CozyScore';
 
@@ -162,6 +164,7 @@ export interface WorldSnapshot {
   }[];
   manualRamps?: { gx: number; gz: number; dir: [number, number]; isCorner?: boolean }[];
   roads?: SerializedRoadNode[];
+  streams?: ([number, number] | [number, number, number])[];
   summitVariants?: { gx: number; gz: number; variant: number }[];
 }
 
@@ -171,6 +174,8 @@ interface TileData {
   kind: TileKind;
   elevation: number;
   topY: number;
+  hasStream?: boolean;
+  streamVariant?: number;
   mesh: THREE.Mesh | null;
   snowCap?: THREE.Mesh;
   summitVariant?: number;
@@ -276,6 +281,7 @@ export class DioramaScene {
   private lastHoveredPoint: THREE.Vector3 | null = null;
   private readonly tracks: TrackNetwork;
   public readonly roads: RoadNetwork;
+  private readonly streams: StreamNetwork;
   private readonly cars: CarSystem;
   private readonly train: TrainSystem;
   private waterMesh!: THREE.Mesh;
@@ -364,6 +370,20 @@ export class DioramaScene {
         const d = TRACK_DIRS.find((item) => item.key === nb.dir)!;
         return { dx: d.dx, dz: d.dz };
       });
+    });
+    this.tracks.setShallowStreamChecker((gx, gz, level) => {
+      const t = this.tiles[gx]?.[gz];
+      return Boolean(t && t.hasStream && t.kind !== 'water' && this.getSurfaceLevel(t) === level);
+    });
+    this.streams = new StreamNetwork(this.root);
+    this.streams.setSurfaceOccupiedChecker((gx, gz) => {
+      const t = this.tiles[gx]?.[gz];
+      if (!t) return false;
+      const surfLvl = this.getSurfaceLevel(t);
+      return (
+        this.roads.hasNode(gx, gz, surfLvl) ||
+        this.tracks.getNodesAt(gx, gz).some((n) => !n.isTunnel && n.level === surfLvl)
+      );
     });
     this.cars = new CarSystem(this.root, this.roads, (gx, gz, lvl) =>
       this.tracks.hasNode(gx, gz, lvl),
@@ -640,6 +660,7 @@ export class DioramaScene {
     this.tracks.setXRay(enabled, this.xrayLevel);
     this.roads.setXRay(enabled, this.xrayLevel);
     this.cars.setXRay(enabled, this.xrayLevel);
+    this.streams.setXRay(enabled);
     this.setHoveredTile(this.lastHoveredTile);
   }
 
@@ -1197,9 +1218,13 @@ export class DioramaScene {
     };
   }
 
+  private isBankPropType(type: PropType): boolean {
+    return isSubTilePropType(type) || isTreePropType(type) || type === 'oasis';
+  }
+
   private hasLampAtOffset(tile: TileData, ox: number, oz: number): boolean {
     const matches = (p: NonNullable<TileData['prop']>): boolean =>
-      isSubTilePropType(p.type) &&
+      (isSubTilePropType(p.type) || (Boolean(tile.hasStream) && this.isBankPropType(p.type))) &&
       Math.abs((p.offsetX ?? 0) - ox) < 0.08 &&
       Math.abs((p.offsetZ ?? 0) - oz) < 0.08;
     if (tile.prop && matches(tile.prop)) return true;
@@ -1208,7 +1233,9 @@ export class DioramaScene {
 
   private getTileLamps(tile: TileData): NonNullable<TileData['prop']>[] {
     const list: NonNullable<TileData['prop']>[] = [];
-    if (tile.prop && isSubTilePropType(tile.prop.type)) list.push(tile.prop);
+    if (tile.prop && (isSubTilePropType(tile.prop.type) || (Boolean(tile.hasStream) && this.isBankPropType(tile.prop.type)))) {
+      list.push(tile.prop);
+    }
     if (tile.extraLamps) list.push(...tile.extraLamps);
     return list;
   }
@@ -1344,10 +1371,28 @@ export class DioramaScene {
     const isFootbridge = this.structurePreviewKind === 'footbridge';
     const isWaterwheel = this.structurePreviewKind === 'waterwheel';
     const isSubTilePreview = isSubTilePropType(this.structurePreviewKind);
+    const isTreePreview = isTreePropType(this.structurePreviewKind);
+    const isBankOasisPreview =
+      this.structurePreviewKind === 'oasis' && Boolean(tile.hasStream) && tile.kind !== 'water';
+    const isBankEligible =
+      Boolean(tile.hasStream) &&
+      tile.kind !== 'water' &&
+      (isSubTilePreview || isTreePreview || isBankOasisPreview);
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const snap = isSubTilePreview
-      ? this.computeSubTileSnap(this.structurePreviewKind as LampPropType | DetailPropType, world, this.lastHoveredPoint)
-      : { ox: 0, oz: 0 };
+    const clickLocalX = this.lastHoveredPoint ? this.lastHoveredPoint.x - world.x : undefined;
+    const clickLocalZ = this.lastHoveredPoint ? this.lastHoveredPoint.z - world.z : undefined;
+    const bankAnchor = isBankEligible
+      ? this.streams.getDryBankAnchor(tile.gx, tile.gz, clickLocalX, clickLocalZ)
+      : null;
+    const snap = bankAnchor
+      ? {
+          ox: bankAnchor.ox,
+          oz: bankAnchor.oz,
+          autoRotY: isBankOasisPreview ? Math.atan2(bankAnchor.nx, bankAnchor.nz) : undefined,
+        }
+      : isSubTilePreview
+        ? this.computeSubTileSnap(this.structurePreviewKind as LampPropType | DetailPropType, world, this.lastHoveredPoint)
+        : { ox: 0, oz: 0 };
     const crossLvl = isCross ? this.getCrossingLevelForTile(tile) : this.getSurfaceLevel(tile);
     const autoCrossRot = isCross ? this.getCrossingRotationForTile(tile, crossLvl) : undefined;
     const rotY =
@@ -1372,13 +1417,20 @@ export class DioramaScene {
     const isInvalid = isCross
       ? !hasTrack || isCrossRamp || Boolean(tile.prop)
       : isFootbridge || isWaterwheel
-        ? tile.kind !== 'water' || hasTrack || hasRoad || Boolean(tile.prop)
+        ? (tile.kind !== 'water' && !tile.hasStream) || hasTrack || hasRoad || Boolean(tile.prop)
         : tile.kind === 'water' ||
           tile.kind === 'summit' ||
+          Boolean(tile.hasStream && (!isBankEligible || !bankAnchor)) ||
           ((hasTrack || hasRoad) && !safeSubTileOnPath) ||
-          Boolean(tile.prop && (!isSubTilePreview || !canHostSubTileProps(tile.prop.type))) ||
-          (isTwoTilePropType(this.structurePreviewKind) && !this.canOccupyPartner(tile, rotY)) ||
-          (isSubTilePreview && this.hasLampAtOffset(tile, snap.ox, snap.oz));
+          Boolean(
+            tile.prop &&
+              !(
+                (isSubTilePreview && canHostSubTileProps(tile.prop.type)) ||
+                (isBankEligible && this.isBankPropType(tile.prop.type))
+              ),
+          ) ||
+          (isTwoTilePropType(this.structurePreviewKind) && !isBankOasisPreview && !this.canOccupyPartner(tile, rotY)) ||
+          ((isSubTilePreview || isBankEligible) && this.hasLampAtOffset(tile, snap.ox, snap.oz));
 
     if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
       const isCherry = (tile.gx + tile.gz) % 3 === 0;
@@ -1387,9 +1439,13 @@ export class DioramaScene {
     }
     this.setPreviewInvalidTint(isInvalid);
     const previewY = isFootbridge
-      ? 0.36
+      ? tile.kind === 'water'
+        ? 0.36
+        : tile.topY + 0.02
       : isWaterwheel
-        ? 0.14
+        ? tile.kind === 'water'
+          ? 0.14
+          : tile.topY - 0.202
         : isCross && (crossLvl > this.getSurfaceLevel(tile) || tile.kind === 'water')
           ? 0.36 + (crossLvl - 1) * LEVEL_STEP + 0.025
           : tile.topY;
@@ -1544,8 +1600,59 @@ export class DioramaScene {
     this.syncRampsAndTracks();
     this.syncRoads();
     this.refreshWaterTileCoords();
+    this.streams.rebuild(this.tiles, this.gridSize);
     this.updateRampPreview(tile);
     return true;
+  }
+
+  /**
+   * Intersects a ray with the horizontal plane at the given build level (1-based)
+   * and returns the tile directly underneath that 3D point (or null if outside the map).
+   */
+  public getTileAtRayPlane(ray: THREE.Ray, level: number): TileData | null {
+    if (Math.abs(ray.direction.y) < 0.01) return null;
+    const planeY = 0.36 + (level - 1) * LEVEL_STEP + 0.03;
+    const t = (planeY - ray.origin.y) / ray.direction.y;
+    if (t <= 0) return null;
+    const hitX = ray.origin.x + ray.direction.x * t;
+    const hitZ = ray.origin.z + ray.direction.z * t;
+    const gx = Math.floor(hitX + this.gridSize * 0.5);
+    const gz = Math.floor(hitZ + this.gridSize * 0.5);
+    return this.getTileAt(gx, gz);
+  }
+
+  /**
+   * Returns the elevated rail bridge/viaduct deck directly under the camera ray
+   * if it sits visually in front of the terrain hit point.
+   */
+  public getElevatedTrackAtRay(
+    ray: THREE.Ray,
+    terrainHit?: THREE.Vector3 | null,
+  ): { tile: TileData; level: number } | null {
+    if (this.tunnelXRayEnabled || this.buildLevelLock !== null) return null;
+    if (Math.abs(ray.direction.y) < 0.01) return null;
+    const maxT = terrainHit
+      ? terrainHit.clone().sub(ray.origin).dot(ray.direction)
+      : Infinity;
+    let best: { tile: TileData; level: number; t: number } | null = null;
+    const hitPt = new THREE.Vector3();
+    for (const n of this.tracks.getAllNodes()) {
+      if (n.isTunnel || !n.isWater) continue;
+      const tData = this.tiles[n.gx]?.[n.gz];
+      if (!tData || n.level <= this.getSurfaceLevel(tData)) continue;
+      const isRamp = this.elevatedBridgeRamps.has(`${n.gx},${n.gz},${n.level}`);
+      const deckY = 0.36 + (n.level - 1) * LEVEL_STEP + (isRamp ? LEVEL_STEP * 0.45 : 0.03);
+      const t = (deckY - ray.origin.y) / ray.direction.y;
+      if (t <= 0 || t >= maxT) continue;
+      if (best && t > best.t + 0.01) continue;
+      if (best && Math.abs(t - best.t) <= 0.01 && n.level <= best.level) continue;
+      hitPt.copy(ray.origin).addScaledVector(ray.direction, t);
+      const w = this.gridToWorld(n.gx, n.gz);
+      if (Math.abs(hitPt.x - w.x) <= 0.46 && Math.abs(hitPt.z - w.z) <= 0.46) {
+        best = { tile: tData, level: n.level, t };
+      }
+    }
+    return best ? { tile: best.tile, level: best.level } : null;
   }
 
   public getTopBridgeLevelAt(tile: TileData): number | null {
@@ -1765,6 +1872,7 @@ export class DioramaScene {
     this.syncRampsAndTracks();
     this.syncRoads();
     this.refreshWaterTileCoords();
+    this.streams.rebuild(this.tiles, this.gridSize);
     this.updateRampPreview(tile);
     return true;
   }
@@ -1779,7 +1887,8 @@ export class DioramaScene {
     if (!this.canPlaceTrack(tile)) return false;
     const lvl = this.getSurfaceLevel(tile);
     const world = this.gridToWorld(tile.gx, tile.gz);
-    const trackY = tile.kind === 'water' ? 0.385 : tile.topY + 0.025;
+    const isShallow = Boolean(tile.hasStream) && tile.kind !== 'water';
+    const trackY = tile.kind === 'water' ? 0.385 : isShallow ? tile.topY + 0.075 : tile.topY + 0.025;
     const added = this.tracks.setNodeWorld(
       tile.gx,
       tile.gz,
@@ -1787,11 +1896,12 @@ export class DioramaScene {
       world.x,
       world.z,
       trackY,
-      tile.kind === 'water',
+      tile.kind === 'water' || isShallow,
       false,
       false,
     );
     if (added && rebuildNow) {
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
       this.syncRampsAndTracks();
       this.syncRoads();
       this.refreshWaterTileCoords();
@@ -1872,6 +1982,7 @@ export class DioramaScene {
   }
 
   public canPlaceTunnel(tile: TileData, level: number): boolean {
+    if (tile.hasStream) return false;
     const tileLvl = levelForKind(tile.kind);
     return tileLvl > level && !this.tracks.hasNode(tile.gx, tile.gz, level);
   }
@@ -2027,7 +2138,10 @@ export class DioramaScene {
       Boolean(tile.prop && tile.prop.type !== 'level_crossing') && surfLvl === targetLvl;
     if (hasPropBlocking) return false;
 
-    let isBridge = targetLvl > surfLvl || (tile.kind === 'water' && targetLvl === 1);
+    let isBridge =
+      targetLvl > surfLvl ||
+      (tile.kind === 'water' && targetLvl === 1) ||
+      (Boolean(tile.hasStream) && targetLvl === surfLvl);
     let rampDir: RoadDir | null = null;
     if (tile.rampDir && surfLvl === targetLvl) {
       const [dx, dz] = tile.rampDir;
@@ -2055,6 +2169,7 @@ export class DioramaScene {
     }
     const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, isBridge, rampDir);
     if (!added) return false;
+    if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
     this.syncRoads();
     // Rebuild viaducts if this road runs at or BELOW an existing viaduct so piers clear automatically
     if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= targetLvl)) {
@@ -2093,6 +2208,7 @@ export class DioramaScene {
     }
     const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, true, null);
     if (!added) return false;
+    if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
     this.syncRoads();
     // Rebuild viaduct/bridge railings & underpass piers cleanly
     if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= targetLvl)) {
@@ -2113,6 +2229,7 @@ export class DioramaScene {
     const rampDir = dirs[this.rampRotStep % 4];
     const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, true, rampDir);
     if (!added) return false;
+    if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
     this.syncRoads();
     return true;
   }
@@ -2169,6 +2286,7 @@ export class DioramaScene {
     nodes.sort((a, b) => b.level - a.level);
     const removed = this.roads.removeNode(tile.gx, tile.gz, nodes[0].level);
     if (removed) {
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
       this.syncRoads();
       if (this.tracks.hasNode(tile.gx, tile.gz, nodes[0].level)) {
         this.syncRampsAndTracks();
@@ -2227,12 +2345,12 @@ export class DioramaScene {
     }
 
     if (type === 'waterwheel') {
-      if (tile.kind !== 'water' || hasTrack || this.roads.hasNode(tile.gx, tile.gz, surfLvl) || tile.prop) {
+      if ((tile.kind !== 'water' && !tile.hasStream) || hasTrack || this.roads.hasNode(tile.gx, tile.gz, surfLvl) || tile.prop) {
         return false;
       }
       const world = this.gridToWorld(tile.gx, tile.gz);
       const { group, spinParts, glowMat, lightOffset } = createAnimatedPropMesh('waterwheel');
-      group.position.set(world.x, 0.14, world.z);
+      group.position.set(world.x, tile.kind === 'water' ? 0.14 : tile.topY - 0.202, world.z);
       group.rotation.y =
         explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
       const initialScale = animate ? 0.01 : 1;
@@ -2276,12 +2394,12 @@ export class DioramaScene {
     }
 
     if (type === 'footbridge') {
-      if (tile.kind !== 'water' || hasTrack || tile.prop) {
+      if ((tile.kind !== 'water' && !tile.hasStream) || hasTrack || tile.prop) {
         return false;
       }
       const world = this.gridToWorld(tile.gx, tile.gz);
       const { group, glowMat, lightOffset } = createFootbridgeMesh();
-      group.position.set(world.x, 0.36, world.z);
+      group.position.set(world.x, tile.kind === 'water' ? 0.36 : tile.topY + 0.02, world.z);
       group.rotation.y =
         explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
       const initialScale = animate ? 0.01 : 1;
@@ -2315,11 +2433,16 @@ export class DioramaScene {
     const safeSubTileOnPath =
       earlySnap !== null &&
       this.isSubTileClearOnTrackOrRoad(tile, type, earlySnap.ox, earlySnap.oz);
+    const isBankProp = Boolean(tile.hasStream) && this.isBankPropType(type);
     if (
       tile.kind === 'water' ||
       tile.kind === 'summit' ||
       ((hasTrack || hasRoad) && !safeSubTileOnPath) ||
-      (tile.prop && (!isSubTile || !canHostSubTileProps(tile.prop.type)))
+      (tile.prop &&
+        !(
+          (isSubTile && canHostSubTileProps(tile.prop.type)) ||
+          (isBankProp && this.isBankPropType(tile.prop.type))
+        ))
     ) {
       return false;
     }
@@ -2329,19 +2452,51 @@ export class DioramaScene {
     const initialAge = animate ? 0 : 0.35;
 
     if (isTreePropType(type)) {
+      const clickLocalX = clickPoint ? clickPoint.x - world.x : undefined;
+      const clickLocalZ = clickPoint ? clickPoint.z - world.z : undefined;
+      const bankAnchor = tile.hasStream
+        ? explicitOffset
+          ? this.streams.getDryBankAnchor(tile.gx, tile.gz, explicitOffset.ox, explicitOffset.oz)
+          : this.streams.getDryBankAnchor(tile.gx, tile.gz, clickLocalX, clickLocalZ)
+        : null;
+      if (tile.hasStream && !bankAnchor) {
+        return false;
+      }
+      const ox = explicitOffset ? explicitOffset.ox : bankAnchor ? bankAnchor.ox : 0;
+      const oz = explicitOffset ? explicitOffset.oz : bankAnchor ? bankAnchor.oz : 0;
+      if (bankAnchor && this.hasLampAtOffset(tile, ox, oz)) {
+        return false;
+      }
       const variant = resolveTreeVariant(type, tile.gx, tile.gz);
       const seed = tile.gx * 7 + tile.gz * 13;
-      const mesh = createTreeVariantMesh(variant, seed);
-      mesh.position.set(world.x, tile.topY, world.z);
+      const mesh = bankAnchor
+        ? createSingleBankTreeMesh(variant, seed)
+        : createTreeVariantMesh(variant, seed);
+      const treeScale = bankAnchor ? (bankAnchor.isWide ? 0.78 : 0.66) : 1;
+      mesh.position.set(world.x + ox, tile.topY, world.z + oz);
       mesh.rotation.y =
         explicitRotY !== undefined
           ? explicitRotY
           : this.autoRotateTrees
             ? Math.random() * Math.PI * 2
             : this.placementRotStep * (Math.PI / 2);
-      mesh.scale.setScalar(initialScale);
+      mesh.scale.setScalar(animate ? 0.01 : treeScale);
+      if (bankAnchor) mesh.userData.targetScale = treeScale;
       this.root.add(mesh);
-      tile.prop = { type, mesh, spawnAge: initialAge, phase };
+      const entry: NonNullable<TileData['prop']> = {
+        type,
+        mesh,
+        spawnAge: initialAge,
+        phase,
+        offsetX: ox || undefined,
+        offsetZ: oz || undefined,
+      };
+      if (!tile.prop) {
+        tile.prop = entry;
+      } else {
+        if (!tile.extraLamps) tile.extraLamps = [];
+        tile.extraLamps.push(entry);
+      }
     } else if (type === 'lavender_field') {
       const mesh = createDetailVariantMesh('lavender_field');
       mesh.position.set(world.x, tile.topY, world.z);
@@ -2350,6 +2505,45 @@ export class DioramaScene {
       mesh.scale.setScalar(initialScale);
       this.root.add(mesh);
       tile.prop = { type, mesh, spawnAge: initialAge, phase };
+    } else if (type === 'oasis' && tile.hasStream) {
+      // On an existing pond/stream bank, place 1–2 leaning oasis palms on the dry edge!
+      const clickLocalX = clickPoint ? clickPoint.x - world.x : undefined;
+      const clickLocalZ = clickPoint ? clickPoint.z - world.z : undefined;
+      const bankAnchor = explicitOffset
+        ? this.streams.getDryBankAnchor(tile.gx, tile.gz, explicitOffset.ox, explicitOffset.oz)
+        : this.streams.getDryBankAnchor(tile.gx, tile.gz, clickLocalX, clickLocalZ);
+      if (!bankAnchor) return false;
+      const ox = explicitOffset ? explicitOffset.ox : bankAnchor.ox;
+      const oz = explicitOffset ? explicitOffset.oz : bankAnchor.oz;
+      if (this.hasLampAtOffset(tile, ox, oz)) {
+        return false;
+      }
+      const isPair = explicitVariant !== undefined ? explicitVariant === 1 : bankAnchor.isWide;
+      const seed = tile.gx * 5 + tile.gz * 11;
+      const mesh = createBankPalmMesh(isPair, seed);
+      const palmScale = bankAnchor.isWide ? 0.94 : 0.8;
+      const rotY =
+        explicitRotY !== undefined ? explicitRotY : Math.atan2(bankAnchor.nx, bankAnchor.nz);
+      mesh.position.set(world.x + ox, tile.topY, world.z + oz);
+      mesh.rotation.y = rotY;
+      mesh.scale.setScalar(animate ? 0.01 : palmScale);
+      mesh.userData.targetScale = palmScale;
+      this.root.add(mesh);
+      const entry: NonNullable<TileData['prop']> = {
+        type,
+        mesh,
+        spawnAge: initialAge,
+        phase,
+        variant: isPair ? 1 : 0,
+        offsetX: ox || undefined,
+        offsetZ: oz || undefined,
+      };
+      if (!tile.prop) {
+        tile.prop = entry;
+      } else {
+        if (!tile.extraLamps) tile.extraLamps = [];
+        tile.extraLamps.push(entry);
+      }
     } else if (isDesertFloraPropType(type)) {
       const rotY =
         explicitRotY !== undefined
@@ -2400,9 +2594,20 @@ export class DioramaScene {
         this.refreshActivePropTile(partnerTile);
       }
     } else if (isLampPropType(type) || isDetailPropType(type)) {
+      const clickLocalX = clickPoint ? clickPoint.x - world.x : undefined;
+      const clickLocalZ = clickPoint ? clickPoint.z - world.z : undefined;
+      const bankAnchor =
+        !explicitOffset && tile.hasStream
+          ? this.streams.getDryBankAnchor(tile.gx, tile.gz, clickLocalX, clickLocalZ)
+          : null;
+      if (tile.hasStream && !explicitOffset && !bankAnchor) {
+        return false;
+      }
       const snap = explicitOffset
         ? { ox: explicitOffset.ox, oz: explicitOffset.oz, autoRotY: undefined }
-        : this.computeSubTileSnap(type, world, clickPoint);
+        : bankAnchor
+          ? { ox: bankAnchor.ox, oz: bankAnchor.oz, autoRotY: undefined }
+          : this.computeSubTileSnap(type, world, clickPoint);
       if (this.hasLampAtOffset(tile, snap.ox, snap.oz)) {
         return false;
       }
@@ -2649,7 +2854,11 @@ export class DioramaScene {
     return true;
   }
 
-  public removeProp(tile: TileData, clickPoint?: THREE.Vector3 | null): boolean {
+  public removeProp(
+    tile: TileData,
+    clickPoint?: THREE.Vector3 | null,
+    ray?: THREE.Ray | null,
+  ): boolean {
     if (this.tunnelXRayEnabled) {
       // In X-Ray mode: clicking near an open exterior tunnel portal removes ONLY that portal,
       // keeping the underground track inside the mountain intact.
@@ -2716,7 +2925,70 @@ export class DioramaScene {
       return false;
     }
 
-    // Surface mode: remove prop on top (closest lamp/detail if multiple), or surface track
+    // Smart ray-aware Auto erase:
+    // If the mouse ray actually hits an elevated rail/road bridge deck closer to the camera
+    // than the terrain tile behind it, erase ONLY that exact bridge deck.
+    // Otherwise (mouse aimed UNDER the bridge at the ground track/road/prop), erase the surface layer first!
+    const surfLvl = this.getSurfaceLevel(tile);
+    if (ray && Math.abs(ray.direction.y) > 0.01) {
+      const maxT = clickPoint
+        ? clickPoint.clone().sub(ray.origin).dot(ray.direction)
+        : Infinity;
+      let bestHit: { kind: 'track' | 'road'; gx: number; gz: number; level: number; t: number } | null = null;
+      const hitPt = new THREE.Vector3();
+      const testDeck = (
+        kind: 'track' | 'road',
+        gx: number,
+        gz: number,
+        level: number,
+        isRamp: boolean,
+      ) => {
+        const tData = this.tiles[gx]?.[gz];
+        if (!tData || level <= this.getSurfaceLevel(tData)) return;
+        const deckY = 0.36 + (level - 1) * LEVEL_STEP + (isRamp ? LEVEL_STEP * 0.45 : 0.03);
+        const t = (deckY - ray.origin.y) / ray.direction.y;
+        if (t <= 0 || t >= maxT) return;
+        // Strictly prefer the deck visually closest to the camera; use higher level only to break ties
+        if (bestHit && t > bestHit.t + 0.01) return;
+        if (bestHit && Math.abs(t - bestHit.t) <= 0.01 && level <= bestHit.level) return;
+        hitPt.copy(ray.origin).addScaledVector(ray.direction, t);
+        const w = this.gridToWorld(gx, gz);
+        if (Math.abs(hitPt.x - w.x) <= 0.46 && Math.abs(hitPt.z - w.z) <= 0.46) {
+          bestHit = { kind, gx, gz, level, t };
+        }
+      };
+
+      for (const n of this.tracks.getAllNodes()) {
+        if (n.isTunnel || !n.isWater) continue;
+        const isRamp = this.elevatedBridgeRamps.has(`${n.gx},${n.gz},${n.level}`);
+        testDeck('track', n.gx, n.gz, n.level, isRamp);
+      }
+      for (const n of this.roads.getAllNodes()) {
+        if (!n.isWater && !n.rampDir) continue;
+        testDeck('road', n.gx, n.gz, n.level, n.rampDir !== null);
+      }
+
+      if (bestHit) {
+        const hit = bestHit as { kind: 'track' | 'road'; gx: number; gz: number; level: number };
+        if (hit.kind === 'track') {
+          if (this.tracks.removeNode(hit.gx, hit.gz, hit.level, false)) {
+            this.elevatedBridgeRamps.delete(`${hit.gx},${hit.gz},${hit.level}`);
+            this.syncRampsAndTracks();
+            this.syncRoads();
+            this.refreshWaterTileCoords();
+            return true;
+          }
+        } else if (this.roads.removeNode(hit.gx, hit.gz, hit.level)) {
+          this.syncRoads();
+          if (this.tracks.getNodesAt(hit.gx, hit.gz).some((n) => n.level >= hit.level)) {
+            this.syncRampsAndTracks();
+          }
+          return true;
+        }
+      }
+    }
+
+    // Surface mode: remove prop on top (closest lamp/detail if multiple)
     if (tile.prop) {
       if (isSubTilePropType(tile.prop.type) || (tile.extraLamps && tile.extraLamps.length > 0)) {
         return this.removeClosestLamp(tile, clickPoint);
@@ -2725,12 +2997,30 @@ export class DioramaScene {
       return true;
     }
 
+    // When ray-aware erase missed every elevated deck, remove SURFACE road/track BEFORE falling back to elevated!
+    if (ray && this.roads.removeNode(tile.gx, tile.gz, surfLvl)) {
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
+      this.syncRoads();
+      if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= surfLvl)) {
+        this.syncRampsAndTracks();
+      }
+      return true;
+    }
+
+    if (ray && this.tracks.removeNode(tile.gx, tile.gz, surfLvl, false)) {
+      this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${surfLvl}`);
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
+      this.syncRampsAndTracks();
+      this.syncRoads();
+      this.refreshWaterTileCoords();
+      return true;
+    }
+
     if (this.removeRoadAt(tile)) {
       return true;
     }
 
-    const surfLvl = this.getSurfaceLevel(tile);
-    // Remove elevated bridges above surface first, then surface track
+    // Fallback: remove elevated bridges above surface first, then surface track
     const elevatedBridges = this.tracks
       .getNodesAt(tile.gx, tile.gz)
       .filter((n) => n.isWater && !n.isTunnel && n.level > surfLvl)
@@ -2740,17 +3030,26 @@ export class DioramaScene {
       if (this.tracks.removeNode(tile.gx, tile.gz, topLvl, false)) {
         this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${topLvl}`);
         this.syncRampsAndTracks();
-    this.syncRoads();
-    this.refreshWaterTileCoords();
+        this.syncRoads();
+        this.refreshWaterTileCoords();
         return true;
       }
     }
 
     if (this.tracks.removeNode(tile.gx, tile.gz, surfLvl, false)) {
       this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${surfLvl}`);
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
       this.syncRampsAndTracks();
-    this.syncRoads();
-    this.refreshWaterTileCoords();
+      this.syncRoads();
+      this.refreshWaterTileCoords();
+      return true;
+    }
+
+    if (tile.hasStream) {
+      tile.hasStream = false;
+      tile.streamVariant = undefined;
+      this.terrainInstancesDirty = true;
+      this.streams.rebuild(this.tiles, this.gridSize);
       return true;
     }
 
@@ -2791,6 +3090,18 @@ export class DioramaScene {
 
   public getTrainCinematicState() {
     return this.train.getCinematicState();
+  }
+
+  public getCarCinematicState() {
+    return this.cars.getCinematicState();
+  }
+
+  public cycleFollowCar(): number {
+    return this.cars.cycleFollowCar();
+  }
+
+  public setFollowedCarHidden(hidden: boolean): void {
+    this.cars.setCarHidden(hidden);
   }
 
   public setLeadCarHidden(hidden: boolean): void {
@@ -2837,6 +3148,8 @@ export class DioramaScene {
         isDesert ? 0x69422a : 0x5d4132,
       );
     }
+    this.streams.setTheme(theme);
+    this.streams.rebuild(this.tiles, this.gridSize);
   }
 
   public setPortalAtTile(tile: TileData, label: string): 'set' | 'removed' | 'invalid' {
@@ -2952,6 +3265,7 @@ export class DioramaScene {
     this.pendingBatchSnapshot = null;
     this.tracks.clearAll();
     this.roads.clear();
+    this.streams.clearMeshes();
     this.cars.onNetworkChanged();
     if (mode === 'generative') {
       const usedSeed = (seed?.trim() || 'vale-cozy');
@@ -3209,8 +3523,132 @@ export class DioramaScene {
     };
   }
 
+  public getStreamVariantLabel(tile: TileData): string {
+    const idx = ((tile.streamVariant ?? 0) % STREAM_VARIANT_LABELS.length + STREAM_VARIANT_LABELS.length) % STREAM_VARIANT_LABELS.length;
+    return STREAM_VARIANT_LABELS[idx];
+  }
+
+  public paintStream(
+    tile: TileData,
+    isClick = false,
+  ): 'placed' | 'cycled' | 'exists' | 'blocked_tunnel' | 'invalid' {
+    if (tile.kind === 'water' || tile.kind === 'summit') return 'invalid';
+    if (tile.hasStream) {
+      // Toggle Normal <-> Margem Larga only on flat level-0 lagoon tiles (keeps mountain streams crisp & straight!)
+      if (isClick && !tile.rampDir && tile.kind === 'grass') {
+        tile.streamVariant = ((tile.streamVariant ?? 0) + 1) % STREAM_VARIANT_LABELS.length;
+        this.streams.rebuild(this.tiles, this.gridSize);
+        return 'cycled';
+      }
+      return 'exists';
+    }
+    if (tile.prop && tile.prop.type !== 'footbridge' && tile.prop.type !== 'waterwheel') {
+      return 'invalid';
+    }
+    // Block streams above any underground tunnel!
+    for (const node of this.tracks.getNodesAt(tile.gx, tile.gz)) {
+      if (node.isTunnel) return 'blocked_tunnel';
+    }
+    tile.hasStream = true;
+    tile.streamVariant = 0;
+    this.terrainInstancesDirty = true;
+    if (tile.rampDir) {
+      this.applyTileRamp(tile, tile.rampDir, tile.rampHighY);
+    }
+    const surfLvl = this.getSurfaceLevel(tile);
+    const trackNode = this.tracks.getNodeAt(tile.gx, tile.gz, surfLvl);
+    if (trackNode && !trackNode.isTunnel) {
+      trackNode.isWater = true;
+      trackNode.worldPos.y = tile.topY + 0.075;
+    }
+    const roadNode = this.roads.getNode(tile.gx, tile.gz, surfLvl);
+    if (roadNode && !roadNode.rampDir) {
+      roadNode.isWater = true;
+    }
+    this.streams.rebuild(this.tiles, this.gridSize);
+    this.syncRampsAndTracks();
+    this.syncRoads();
+    return 'placed';
+  }
+
+  public paintTerrainKind(tile: TileData, target: 'water' | 'grass'): boolean {
+    if (tile.prop) return false;
+    if (target === 'water') {
+      // Water brush ONLY lowers level-0 grass tiles (never cuts hills/mountains/peaks)
+      if (tile.kind !== 'grass') return false;
+      tile.hasStream = false;
+      tile.streamVariant = undefined;
+      const ok = this.sculptTerrain(tile, -1);
+      if (ok) this.streams.rebuild(this.tiles, this.gridSize);
+      return ok;
+    }
+    // Grass brush turns water (or any clear elevation without tunnels) into level-0 grass
+    if (tile.kind === 'grass' && !tile.hasStream) return false;
+    if (tile.kind === 'grass' && tile.hasStream) {
+      tile.hasStream = false;
+      tile.streamVariant = undefined;
+      this.terrainInstancesDirty = true;
+      if (tile.rampDir) {
+        this.applyTileRamp(tile, tile.rampDir, tile.rampHighY);
+      }
+      const tr = this.tracks.getNodeAt(tile.gx, tile.gz, 1);
+      if (tr && !tr.isTunnel) {
+        tr.isWater = false;
+        tr.worldPos.y = tile.topY + 0.025;
+      }
+      const rd = this.roads.getNode(tile.gx, tile.gz, 1);
+      if (rd && !rd.rampDir) rd.isWater = false;
+      this.streams.rebuild(this.tiles, this.gridSize);
+      this.syncRampsAndTracks();
+      this.syncRoads();
+      return true;
+    }
+    if (tile.kind === 'water') {
+      return this.sculptTerrain(tile, 1);
+    }
+    for (const node of this.tracks.getNodesAt(tile.gx, tile.gz)) {
+      if (node.isTunnel && node.level >= 1) {
+        return false;
+      }
+    }
+    tile.hasStream = false;
+    tile.streamVariant = undefined;
+    const oldSurfaceLvl = this.getSurfaceLevel(tile);
+    const surfaceNode = this.tracks.getNodeAt(tile.gx, tile.gz, oldSurfaceLvl);
+    const surfaceRoad = this.roads.getNode(tile.gx, tile.gz, oldSurfaceLvl);
+    this.applyTileKind(tile, 'grass');
+    if (surfaceNode && oldSurfaceLvl !== 1) {
+      this.tracks.moveNodeLevel(tile.gx, tile.gz, oldSurfaceLvl, 1, false);
+      this.train.relocateNodeLevel(tile.gx, tile.gz, oldSurfaceLvl, 1);
+    }
+    if (surfaceRoad && oldSurfaceLvl !== 1) {
+      this.roads.moveNodeLevel(tile.gx, tile.gz, oldSurfaceLvl, 1, false);
+    }
+    this.streams.rebuild(this.tiles, this.gridSize);
+    this.syncRampsAndTracks();
+    this.syncRoads();
+    this.refreshWaterTileCoords();
+    return true;
+  }
+
   public sculptTerrain(tile: TileData, delta: 1 | -1): boolean {
     if (tile.prop) return false;
+
+    // Lowering a ramped tile treats the ramp as one extra step: removes ONLY the ramp first!
+    if (delta === -1 && (tile.rampDir !== null || tile.cornerRamp !== null)) {
+      const lowY = tile.kind === 'water' ? 0.36 : tile.elevation;
+      tile.manualRamp = false;
+      if (tile.cornerRamp !== null) {
+        this.applyTileCornerRamp(tile, null, lowY);
+      } else {
+        this.applyTileRamp(tile, null, lowY);
+      }
+      this.syncRampsAndTracks();
+      this.syncRoads();
+      this.refreshWaterTileCoords();
+      if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
+      return true;
+    }
 
     if (tile.kind === 'summit' && delta === 1) {
       tile.summitVariant = ((tile.summitVariant ?? 0) + 1) % 4;
@@ -3299,6 +3737,11 @@ export class DioramaScene {
       tile.summitVariant = undefined;
     }
     this.applyTileKind(tile, nextKind);
+    if (nextKind === 'water' || nextKind === 'summit') {
+      tile.hasStream = false;
+      tile.streamVariant = undefined;
+    }
+    this.streams.rebuild(this.tiles, this.gridSize);
     if (wasSummit || nextKind === 'summit') {
       this.syncSnowCapAndNeighbors(tile);
     }
@@ -3381,7 +3824,8 @@ export class DioramaScene {
     // Cozy warm glow boost on windows & lanterns during rain
     const effectiveLantern = Math.min(1, lanternStrength + curWet * 0.28);
     this.flushTerrainInstancesIfDirty();
-    this.waterMesh.position.y = 0.24 + Math.sin(elapsed * 1.4) * 0.015;
+    // Keep wave peak strictly below level-0 stream surface (0.230 + 0.010 + 0.090 = 0.330 < 0.338)
+    this.waterMesh.position.y = 0.23 + Math.sin(elapsed * 1.4) * 0.01;
     this.train.update(
       dt,
       this.tracks,
@@ -3390,6 +3834,7 @@ export class DioramaScene {
     );
     const carTrainState = this.train.getCinematicState();
     this.cars.update(dt, elapsed, carTrainState.ready ? carTrainState.pos : null, effectiveLantern);
+    this.streams.update(dt);
 
     const lanternLit = effectiveLantern > 0.22;
     this.lampLightScratch.length = 0;
@@ -3399,7 +3844,8 @@ export class DioramaScene {
           for (const lamp of tile.extraLamps) {
             if (lamp.spawnAge < 0.35) {
               lamp.spawnAge = Math.min(0.35, lamp.spawnAge + dt);
-              const s = this.easeOutBack(lamp.spawnAge / 0.35);
+              const baseS = (lamp.mesh.userData.targetScale as number | undefined) ?? 1;
+              const s = this.easeOutBack(lamp.spawnAge / 0.35) * baseS;
               lamp.mesh.scale.set(s, s, s);
             }
             if (lamp.glowMat) {
@@ -3426,7 +3872,8 @@ export class DioramaScene {
         if (prop.spawnAge < 0.35) {
           prop.spawnAge = Math.min(0.35, prop.spawnAge + dt);
           const t = prop.spawnAge / 0.35;
-          const s = this.easeOutBack(t);
+          const baseS = (prop.mesh.userData.targetScale as number | undefined) ?? 1;
+          const s = this.easeOutBack(t) * baseS;
           const fitX = (prop.mesh.userData.fitScaleX as number | undefined) ?? 1;
           const fitZ = (prop.mesh.userData.fitScaleZ as number | undefined) ?? 1;
           prop.mesh.scale.set(s * fitX, s, s * fitZ);
@@ -3619,7 +4066,7 @@ export class DioramaScene {
       opacity: 0.76,
     });
     this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
-    this.waterMesh.position.y = 0.24;
+    this.waterMesh.position.y = 0.23;
     this.waterMesh.receiveShadow = true;
     this.root.add(this.waterMesh);
   }
@@ -3696,8 +4143,13 @@ export class DioramaScene {
         const b = this.terrainBucketForTile(tile.kind, x, z);
         const idx = counts[b]++;
         const world = this.gridToWorld(x, z);
-        dummy.position.set(world.x, tile.elevation / 2, world.z);
-        dummy.scale.set(1, tile.elevation, 1);
+        // Carve a slight recessed channel underneath stream tiles (matching normal river depth)
+        const effElev =
+          tile.hasStream && tile.kind !== 'water'
+            ? Math.max(0.14, tile.elevation - 0.1)
+            : tile.elevation;
+        dummy.position.set(world.x, effElev / 2, world.z);
+        dummy.scale.set(1, effElev, 1);
         dummy.updateMatrix();
         this.terrainInstancedMeshes[b].setMatrixAt(idx, dummy.matrix);
         this.terrainBucketTiles[b][idx] = tile;
@@ -3813,6 +4265,7 @@ export class DioramaScene {
   }
 
   private syncRampsAndTracks(): void {
+    let streamRampChanged = false;
     for (let x = 0; x < this.gridSize; x++) {
       for (let z = 0; z < this.gridSize; z++) {
         const tile = this.tiles[x][z];
@@ -3862,6 +4315,7 @@ export class DioramaScene {
 
         if (!sameRamp) {
           this.applyTileRamp(tile, desiredRamp, desiredHighY);
+          if (tile.hasStream) streamRampChanged = true;
         }
       }
     }
@@ -3934,6 +4388,9 @@ export class DioramaScene {
       }
     }
 
+    if (streamRampChanged) {
+      this.streams.rebuild(this.tiles, this.gridSize);
+    }
     this.tracks.rebuild();
   }
 
@@ -3968,7 +4425,16 @@ export class DioramaScene {
     }
 
     const [dx, dz] = rampDir;
-    this.setTileRampMesh(tile, this.createRampGeometry(size, tile.elevation, highY, [dx, dz]));
+    const recess = tile.hasStream ? 0.1 : 0;
+    this.setTileRampMesh(
+      tile,
+      this.createRampGeometry(
+        size,
+        Math.max(0.08, tile.elevation - recess),
+        Math.max(0.14, highY - recess),
+        [dx, dz],
+      ),
+    );
     tile.topY = (tile.elevation + highY) / 2;
     this.syncSnowCap(tile);
     this.terrainInstancesDirty = true;
@@ -4411,7 +4877,17 @@ export class DioramaScene {
     if (this.currentSeed) snap.seed = this.currentSeed;
     if (manualRamps.length > 0) snap.manualRamps = manualRamps;
     if (roads.length > 0) snap.roads = roads;
+    const streams: ([number, number] | [number, number, number])[] = [];
+    for (let x = 0; x < this.gridSize; x++) {
+      for (let z = 0; z < this.gridSize; z++) {
+        const st = this.tiles[x][z];
+        if (st.hasStream) {
+          streams.push(st.streamVariant ? [x, z, st.streamVariant] : [x, z]);
+        }
+      }
+    }
     if (summitVariants.length > 0) snap.summitVariants = summitVariants;
+    if (streams.length > 0) snap.streams = streams;
     return snap;
   }
 
@@ -4453,6 +4929,8 @@ export class DioramaScene {
           tile.extraLamps = undefined;
         }
         tile.summitVariant = variantMap.get(`${x},${z}`) ?? 0;
+        tile.hasStream = false;
+        tile.streamVariant = undefined;
         this.applyTileKind(tile, snap.terrain[x][z]);
       }
     }
@@ -4467,6 +4945,18 @@ export class DioramaScene {
     }
 
     this.elevatedBridgeRamps.clear();
+    // Load streams BEFORE manualRamps so stream ramps are immediately recessed on reload
+    if (snap.streams) {
+      for (const entry of snap.streams) {
+        const [sx, sz, sv] = entry;
+        const st = this.tiles[sx]?.[sz];
+        if (st && st.kind !== 'water') {
+          st.hasStream = true;
+          st.streamVariant = sv ?? 0;
+        }
+      }
+    }
+
     if (snap.manualRamps) {
       for (const r of snap.manualRamps) {
         const tile = this.tiles[r.gx]?.[r.gz];
@@ -4484,6 +4974,7 @@ export class DioramaScene {
 
     this.tracks.clearAll();
     this.roads.clear();
+    this.streams.clearMeshes();
     for (const t of snap.tracks) {
       const tile = this.tiles[t.gx]?.[t.gz];
       if (!tile) continue;
@@ -4530,6 +5021,7 @@ export class DioramaScene {
     }
     // Load roads BEFORE syncRampsAndTracks so viaducts see crossings on reload/undo/redo!
     this.roads.loadFromSerialized(snap.roads, (gx, gz, lvl) => this.tracks.hasNode(gx, gz, lvl));
+    this.streams.rebuild(this.tiles, this.gridSize);
     this.syncRampsAndTracks();
     this.cars.onNetworkChanged();
     this.refreshWaterTileCoords();
