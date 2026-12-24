@@ -5,9 +5,18 @@ import { createCozyTeaShop } from './TeaShopModel';
 import { createCozyGreenhouse } from './GreenhouseModel';
 import { createCozyObservatory } from './ObservatoryModel';
 import { createCozyTrainStation } from './TrainStationModel';
+import { createDesertStructure, type DesertStructureKind } from './DesertStructureAssets';
 
-export type StationKind = 'tea_house' | 'bakery' | 'observatory' | 'train_station';
-export type StructureKind = StationKind | 'cottage' | 'greenhouse';
+export type StationKind =
+  | 'tea_house'
+  | 'bakery'
+  | 'observatory'
+  | 'train_station'
+  | 'oasis_tent'
+  | 'spice_market'
+  | 'wind_tower'
+  | 'sandstone_station';
+export type StructureKind = StationKind | 'cottage' | 'greenhouse' | 'adobe_house';
 
 export const STRUCTURE_VARIANTS: { id: StructureKind; label: string }[] = [
   { id: 'cottage', label: 'Casa' },
@@ -16,6 +25,11 @@ export const STRUCTURE_VARIANTS: { id: StructureKind; label: string }[] = [
   { id: 'greenhouse', label: 'Estufa' },
   { id: 'observatory', label: 'Observatório' },
   { id: 'train_station', label: 'Estação' },
+  { id: 'adobe_house', label: 'Adobe' },
+  { id: 'oasis_tent', label: 'Tenda Chá' },
+  { id: 'spice_market', label: 'Mercado' },
+  { id: 'wind_tower', label: 'Torre Vento' },
+  { id: 'sandstone_station', label: 'Est. Arenito' },
 ];
 
 export interface StationVisual {
@@ -120,6 +134,15 @@ export function createStationMesh(kind: StructureKind, withRoofSnow = true): Sta
     visual = { group, windowMat, passengers: [] };
   } else if (kind === 'train_station') {
     const { group, windowMat, smokePuffs } = createCozyTrainStation();
+    visual = { group, windowMat, passengers: [], smokePuffs };
+  } else if (
+    kind === 'adobe_house' ||
+    kind === 'oasis_tent' ||
+    kind === 'spice_market' ||
+    kind === 'wind_tower' ||
+    kind === 'sandstone_station'
+  ) {
+    const { group, windowMat, smokePuffs } = createDesertStructure(kind as DesertStructureKind);
     visual = { group, windowMat, passengers: [], smokePuffs };
   } else {
     const { group, windowMat } = createCozyObservatory();

@@ -11,12 +11,22 @@ import { CozyScore, POSTCARDS } from './systems/CozyScore';
 import { SaveSystem } from './systems/SaveSystem';
 import { DioramaScene } from './world/DioramaScene';
 import { TREE_VARIANTS, generateTreeThumbnails } from './world/TreeAssets';
+import {
+  DESERT_FLORA_VARIANTS,
+  generateDesertFloraThumbnails,
+  type DesertFloraVariant,
+} from './world/DesertFloraAssets';
+import {
+  ANIMATED_PROP_VARIANTS,
+  generateAnimatedPropThumbnails,
+  type AnimatedPropVariant,
+} from './world/AnimatedPropAssets';
 import { LAMP_VARIANTS, generateLampThumbnails } from './world/LampAssets';
 import { DETAIL_VARIANTS, generateDetailThumbnails, type DetailVariant } from './world/DetailAssets';
 import { STRUCTURE_VARIANTS, generateStructureThumbnails } from './world/StationAssets';
 import { randomSeedString } from './world/MapGenerator';
 
-type ObjectSubCategory = 'trees' | 'lamps' | 'details';
+type ObjectSubCategory = 'trees' | 'desert' | 'lamps' | 'details';
 
 type ToolMode =
   | 'inspect'
@@ -32,12 +42,19 @@ type ToolMode =
   | 'greenhouse'
   | 'observatory'
   | 'train_station'
+  | 'adobe_house'
+  | 'oasis_tent'
+  | 'spice_market'
+  | 'wind_tower'
+  | 'sandstone_station'
   | 'tree'
   | 'tree_blossom'
   | 'tree_pine'
   | 'tree_oak'
   | 'tree_willow'
   | 'tree_cypress'
+  | DesertFloraVariant
+  | AnimatedPropVariant
   | 'lantern'
   | 'lantern_iron'
   | 'lantern_garden'
@@ -228,8 +245,16 @@ function isDetailTool(tool: ToolMode): tool is DetailVariant {
   );
 }
 
+function isDesertTool(tool: ToolMode): tool is DesertFloraVariant {
+  return tool === 'oasis' || tool === 'cactus' || tool === 'dry_scrub';
+}
+
+function isAnimatedTool(tool: ToolMode): tool is AnimatedPropVariant {
+  return tool === 'windmill' || tool === 'waterwheel';
+}
+
 function isRotatableLampTool(tool: ToolMode): boolean {
-  return isLampTool(tool) || isTreeTool(tool) || isDetailTool(tool);
+  return isLampTool(tool) || isTreeTool(tool) || isDetailTool(tool) || isDesertTool(tool) || isAnimatedTool(tool);
 }
 
 const treeThumbs = generateTreeThumbnails(88);
@@ -237,6 +262,22 @@ for (const { id } of TREE_VARIANTS) {
   const img = document.querySelector<HTMLImageElement>(`[data-tree-thumb="${id}"]`);
   if (img && treeThumbs[id]) {
     img.src = treeThumbs[id];
+  }
+}
+
+const desertThumbs = generateDesertFloraThumbnails(88);
+for (const { id } of DESERT_FLORA_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-desert-thumb="${id}"]`);
+  if (img && desertThumbs[id]) {
+    img.src = desertThumbs[id];
+  }
+}
+
+const animThumbs = generateAnimatedPropThumbnails(88);
+for (const { id } of ANIMATED_PROP_VARIANTS) {
+  const img = document.querySelector<HTMLImageElement>(`[data-anim-thumb="${id}"]`);
+  if (img && animThumbs[id]) {
+    img.src = animThumbs[id];
   }
 }
 
@@ -295,6 +336,16 @@ const currentMapSizeEl = document.getElementById('current-map-size');
 const currentSeedWrapEl = document.getElementById('current-seed-wrap');
 const currentMapSeedEl = document.getElementById('current-map-seed');
 const seedInput = document.getElementById('seed-input') as HTMLInputElement | null;
+const seedRandomChk = document.getElementById('seed-random-chk') as HTMLInputElement | null;
+
+function syncSeedInputState(): void {
+  const isRandom = seedRandomChk?.checked ?? true;
+  if (!seedInput) return;
+  seedInput.disabled = isRandom;
+  if (isRandom) {
+    seedInput.value = randomSeedString();
+  }
+}
 const portalBarEl = document.getElementById('portal-bar');
 let activePortalLetter = 'A';
 const toastEl = document.getElementById('cozy-toast');
@@ -575,24 +626,31 @@ function paintTrackPath(
 
 function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
   if (activeTool === 'road' || activeTool === 'road_bridge') {
-    const placeFn =
-      activeTool === 'road_bridge'
-        ? (t: NonNullable<typeof hoveredTile>) => diorama.placeRoadBridge(t)
-        : (t: NonNullable<typeof hoveredTile>) => diorama.placeRoad(t);
+    const isBridgeTool = activeTool === 'road_bridge';
     let changed = false;
+    if (lastPaintedTile && lastPaintedTile.gx === tile.gx && lastPaintedTile.gz === tile.gz) {
+      return; // Same tile during drag — never overwrite an auto-created ramp back to flat!
+    }
     if (lastPaintedTile && (lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz)) {
       let cx = lastPaintedTile.gx;
       let cz = lastPaintedTile.gz;
+      let prevStep: NonNullable<typeof hoveredTile> = lastPaintedTile;
       while (cx !== tile.gx || cz !== tile.gz) {
         const dx = tile.gx - cx;
         const dz = tile.gz - cz;
         if (Math.abs(dx) >= Math.abs(dz)) cx += Math.sign(dx);
         else cz += Math.sign(dz);
         const stepTile = diorama.getTileAt(cx, cz);
-        if (stepTile && placeFn(stepTile)) changed = true;
+        if (stepTile) {
+          const ok = isBridgeTool
+            ? diorama.placeRoadBridge(stepTile)
+            : diorama.placeRoad(stepTile, prevStep);
+          if (ok) changed = true;
+          prevStep = stepTile;
+        }
       }
       lastPaintedTile = tile;
-    } else if (placeFn(tile)) {
+    } else if (isBridgeTool ? diorama.placeRoadBridge(tile) : diorama.placeRoad(tile)) {
       changed = true;
       lastPaintedTile = tile;
     } else {
@@ -647,6 +705,8 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
     }
   } else if (
     isTreeTool(activeTool) ||
+    isDesertTool(activeTool) ||
+    isAnimatedTool(activeTool) ||
     isLampTool(activeTool) ||
     isDetailTool(activeTool) ||
     activeTool === 'cottage' ||
@@ -654,7 +714,12 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
     activeTool === 'bakery' ||
     activeTool === 'greenhouse' ||
     activeTool === 'observatory' ||
-    activeTool === 'train_station'
+    activeTool === 'train_station' ||
+    activeTool === 'adobe_house' ||
+    activeTool === 'oasis_tent' ||
+    activeTool === 'spice_market' ||
+    activeTool === 'wind_tower' ||
+    activeTool === 'sandstone_station'
   ) {
     if (diorama.placeProp(tile, activeTool, true, undefined, undefined, hoveredPoint)) {
       batchChanged = true;
@@ -716,14 +781,24 @@ function isStructureTool(
   | 'bakery'
   | 'greenhouse'
   | 'observatory'
-  | 'train_station' {
+  | 'train_station'
+  | 'adobe_house'
+  | 'oasis_tent'
+  | 'spice_market'
+  | 'wind_tower'
+  | 'sandstone_station' {
   return (
     tool === 'cottage' ||
     tool === 'tea_house' ||
     tool === 'bakery' ||
     tool === 'greenhouse' ||
     tool === 'observatory' ||
-    tool === 'train_station'
+    tool === 'train_station' ||
+    tool === 'adobe_house' ||
+    tool === 'oasis_tent' ||
+    tool === 'spice_market' ||
+    tool === 'wind_tower' ||
+    tool === 'sandstone_station'
   );
 }
 
@@ -760,7 +835,13 @@ function updateHoveredTile(clientX: number, clientY: number): void {
       statusHint.textContent = 'Passagem de Nível: clique sobre um trilho plano (cancelas descem com o trem!)';
     } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
       statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar · Clique dir.: Remover`;
-    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
+    } else if (activeTool === 'oasis') {
+      statusHint.textContent = `Oásis (2 tiles · Frente: ${diorama.getStructureDirectionLabel()}) · Shift+Scroll/R: Girar · Clique dir.: Remover`;
+    } else if (activeTool === 'waterwheel') {
+      statusHint.textContent = `Roda d'Água (sobre água · Frente: ${diorama.getStructureDirectionLabel()}) · Shift+Scroll/R: Girar`;
+    } else if (activeTool === 'windmill') {
+      statusHint.textContent = `Moinho de Vento (Frente: ${diorama.getStructureDirectionLabel()}) · Shift+Scroll/R: Girar`;
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool) || isDesertTool(activeTool)) {
       statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Shift+Scroll ou R: Girar · Clique dir.: Remover`;
     } else if (hoveredTile) {
       const activeLvl = diorama.isXRayEnabled()
@@ -809,6 +890,8 @@ function isSingleTapTool(tool: ToolMode): boolean {
     tool === 'portal' ||
     isStructureTool(tool) ||
     isTreeTool(tool) ||
+    isDesertTool(tool) ||
+    isAnimatedTool(tool) ||
     isLampTool(tool) ||
     isDetailTool(tool) ||
     isRampTool(tool) ||
@@ -866,6 +949,14 @@ function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFr
     category = 'objects';
     openObjectSub = picked.startsWith('tree_') ? 'trees' : 'lamps';
   } else if (isDetailTool(picked as ToolMode)) {
+    tool = picked as ToolMode;
+    category = 'objects';
+    openObjectSub = 'details';
+  } else if (isDesertTool(picked as ToolMode)) {
+    tool = picked as ToolMode;
+    category = 'objects';
+    openObjectSub = 'desert';
+  } else if (isAnimatedTool(picked as ToolMode)) {
     tool = picked as ToolMode;
     category = 'objects';
     openObjectSub = 'details';
@@ -1284,14 +1375,20 @@ document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((btn) 
 
 document.getElementById('settings-btn')?.addEventListener('click', () => {
   syncSettingsModalInfo();
-  if (seedInput && !seedInput.value.trim()) {
+  if (seedRandomChk?.checked) {
+    syncSeedInputState();
+  } else if (seedInput && !seedInput.value.trim()) {
     seedInput.value = diorama.getCurrentSeed() || randomSeedString();
   }
   settingsModal?.classList.remove('hidden');
 });
 
-document.getElementById('seed-random-btn')?.addEventListener('click', () => {
-  if (seedInput) seedInput.value = randomSeedString();
+seedRandomChk?.addEventListener('change', () => {
+  syncSeedInputState();
+  if (!seedRandomChk.checked) {
+    seedInput?.focus();
+    seedInput?.select();
+  }
 });
 
 document.getElementById('close-settings')?.addEventListener('click', () => {
@@ -1311,18 +1408,19 @@ document.querySelectorAll<HTMLButtonElement>('[data-new-map]').forEach((btn) => 
   btn.addEventListener('click', () => {
     const sz = Number(btn.dataset.newMap) as 16 | 20 | 24;
     const mode = (btn.dataset.mapMode as 'empty' | 'starter' | 'generative') ?? 'empty';
+    const isRandomSeed = seedRandomChk?.checked ?? true;
     const seed =
       mode === 'generative'
         ? (seedInput?.value.trim() || randomSeedString())
         : undefined;
-    if (mode === 'generative' && seedInput && seed) {
-      seedInput.value = seed;
-    }
     diorama.createNewMap(sz, mode, seed, diorama.getTheme());
+    if (mode === 'generative' && seedInput) {
+      seedInput.value = isRandomSeed ? randomSeedString() : (seed ?? '');
+    }
     atmosphere.setBoardSize(diorama.getGridSize());
     syncSettingsModalInfo();
     settingsModal?.classList.add('hidden');
-    isoCamera.resetView();
+    isoCamera.resetView(true);
     refreshProgressAndSave();
     showToast(
       mode === 'generative'
@@ -1429,10 +1527,15 @@ function rotateCurrentPiece(): void {
       const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
       statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
     }
-  } else if (isStructureTool(activeTool)) {
+  } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
+    diorama.rotateLamp(1);
+    if (statusHint) {
+      statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
+    }
+  } else if (isStructureTool(activeTool) || isTreeTool(activeTool) || isDesertTool(activeTool) || isAnimatedTool(activeTool)) {
     diorama.rotateStructure(1);
     if (statusHint) {
-      statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;
+      statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Scroll ou R: Girar · Clique: Construir`;
     }
   }
 }
@@ -1473,13 +1576,23 @@ function setActiveTool(tool: ToolMode): void {
     tool === 'bridge_flat' ? 'flat' : tool === 'bridge_overpass' ? 'overpass' : null,
   );
   diorama.setStructurePreviewKind(
-    isStructureTool(tool) || isTreeTool(tool) || isLampTool(tool) || isDetailTool(tool) ? tool : null,
+    isStructureTool(tool) ||
+      isTreeTool(tool) ||
+      isDesertTool(tool) ||
+      isAnimatedTool(tool) ||
+      isLampTool(tool) ||
+      isDetailTool(tool)
+      ? tool
+      : null,
   );
   rotatePieceBtn?.classList.toggle(
     'hidden',
     !isRampTool(tool) && !isStructureTool(tool) && !isRotatableLampTool(tool),
   );
-  autoRotTreeWrap?.classList.toggle('hidden', !isTreeTool(tool));
+  autoRotTreeWrap?.classList.toggle(
+    'hidden',
+    !isTreeTool(tool) && tool !== 'cactus' && tool !== 'dry_scrub',
+  );
   portalBarEl?.classList.toggle('hidden', tool !== 'portal');
 
   document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
@@ -1534,7 +1647,7 @@ renderer.domElement.addEventListener(
       if (statusHint) {
         statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
       }
-    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool) || isDesertTool(activeTool) || isAnimatedTool(activeTool)) {
       e.preventDefault();
       diorama.rotateStructure(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
@@ -1717,10 +1830,10 @@ window.addEventListener('keydown', (e) => {
       if (statusHint) {
         statusHint.textContent = `Objeto: ${diorama.getLampDirectionLabel()} · Shift+Scroll/R girar`;
       }
-    } else if (isStructureTool(activeTool) || isTreeTool(activeTool)) {
+    } else if (isStructureTool(activeTool) || isTreeTool(activeTool) || isDesertTool(activeTool) || isAnimatedTool(activeTool)) {
       diorama.rotateStructure(1);
       if (statusHint) {
-        statusHint.textContent = `Estrutura (Frente: ${diorama.getStructureDirectionLabel()}) · Scroll ou R: Girar · Clique: Construir`;
+        statusHint.textContent = `Frente: ${diorama.getStructureDirectionLabel()} · Scroll ou R: Girar · Clique: Construir`;
       }
     } else {
       diorama.rotatePlacement();

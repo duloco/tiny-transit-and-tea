@@ -224,12 +224,17 @@ export class RoadNetwork {
       if (hiNode && (!hiNode.rampDir || hiNode.rampDir === node.rampDir)) {
         result.push({ dir: node.rampDir, node: hiNode });
       }
-      // Low end connects to (level) in opposite direction
+      // Low end connects to (level) in opposite direction (flat or ramp) OR to a continuing ramp at (level - 1)
       const loDir = hi.opp;
       const lo = DIR_OFFSETS[loDir];
       const loNode = this.nodes.get(nodeKey(node.gx + lo.dx, node.gz + lo.dz, node.level));
       if (loNode && (!loNode.rampDir || loNode.rampDir === node.rampDir)) {
         result.push({ dir: loDir, node: loNode });
+      } else {
+        const loBelow = this.nodes.get(nodeKey(node.gx + lo.dx, node.gz + lo.dz, node.level - 1));
+        if (loBelow && loBelow.rampDir === node.rampDir) {
+          result.push({ dir: loDir, node: loBelow });
+        }
       }
       return result;
     }

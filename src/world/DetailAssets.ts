@@ -66,7 +66,7 @@ interface CachedPart {
   castShadow: boolean;
 }
 
-const templateCache = new Map<DetailVariant, CachedPart[]>();
+const templateCache = new Map<string, CachedPart[]>();
 
 type PushFn = (
   key: MatKey,
@@ -98,7 +98,13 @@ function addStonePillar(push: PushFn, x: number, z: number, height = 0.22): void
   push('stone', new THREE.BoxGeometry(0.078, 0.028, 0.078), [x, 0.014, z]);
 }
 
-function buildDetailTemplate(variant: DetailVariant): CachedPart[] {
+export function getDetailVariantCount(variant: DetailVariant): number {
+  return variant === 'bush_moss' || variant === 'flowers_wild' || variant === 'rocks_moss'
+    ? 5
+    : 1;
+}
+
+function buildDetailTemplate(variant: DetailVariant, styleIdx = 0): CachedPart[] {
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
 
   const push: PushFn = (key, geo, pos, rot, scale) => {
@@ -149,20 +155,79 @@ function buildDetailTemplate(variant: DetailVariant): CachedPart[] {
     push('wood', new THREE.BoxGeometry(0.28, 0.028, 0.012), [0, 0.142, -0.054], [-0.22, 0, 0]);
     push('woodLight', new THREE.BoxGeometry(0.28, 0.028, 0.012), [0, 0.178, -0.062], [-0.22, 0, 0]);
   } else if (variant === 'bush_moss') {
-    // Soft cluster of 3 rounded mossy shrubs
-    push('bush', new THREE.IcosahedronGeometry(0.115, 0), [-0.04, 0.072, -0.02], undefined, [1.15, 0.82, 1.05]);
-    push('bushAlt', new THREE.IcosahedronGeometry(0.085, 0), [0.085, 0.058, 0.035], undefined, [1.1, 0.82, 1.0]);
-    push('moss', new THREE.IcosahedronGeometry(0.068, 0), [-0.085, 0.045, 0.08], undefined, [1.15, 0.72, 1.05]);
-    push('moss', new THREE.IcosahedronGeometry(0.045, 0), [-0.01, 0.132, -0.01], undefined, [1.2, 0.65, 1.0]);
+    if (styleIdx === 1) {
+      push('bush', new THREE.IcosahedronGeometry(0.118, 0), [0, 0.095, 0], undefined, [1.02, 1.08, 0.96]);
+      push('bushAlt', new THREE.IcosahedronGeometry(0.072, 0), [-0.095, 0.052, 0.02], undefined, [1.08, 0.78, 1.0]);
+      push('moss', new THREE.IcosahedronGeometry(0.068, 0), [0.09, 0.048, -0.02], undefined, [1.1, 0.72, 0.95]);
+      push('moss', new THREE.IcosahedronGeometry(0.048, 0), [0.015, 0.165, -0.01], undefined, [1.15, 0.62, 1.0]);
+    } else if (styleIdx === 2) {
+      push('bushAlt', new THREE.IcosahedronGeometry(0.105, 0), [-0.055, 0.052, -0.01], undefined, [1.32, 0.66, 1.1]);
+      push('bush', new THREE.IcosahedronGeometry(0.092, 0), [0.075, 0.046, 0.02], undefined, [1.22, 0.62, 1.05]);
+      push('moss', new THREE.IcosahedronGeometry(0.06, 0), [0.01, 0.088, -0.02], undefined, [1.3, 0.52, 1.05]);
+      push('petalRed', new THREE.DodecahedronGeometry(0.016, 0), [-0.08, 0.092, 0.05]);
+      push('petalRed', new THREE.DodecahedronGeometry(0.014, 0), [0.05, 0.088, 0.06]);
+      push('petalRed', new THREE.DodecahedronGeometry(0.015, 0), [0.11, 0.076, -0.02]);
+      push('petalRed', new THREE.DodecahedronGeometry(0.014, 0), [-0.01, 0.112, -0.03]);
+    } else if (styleIdx === 3) {
+      push('bush', new THREE.IcosahedronGeometry(0.095, 0), [-0.085, 0.068, -0.02], undefined, [1.05, 0.92, 1.0]);
+      push('bushAlt', new THREE.IcosahedronGeometry(0.082, 0), [0.082, 0.058, 0.03], undefined, [1.02, 0.88, 0.98]);
+      push('moss', new THREE.IcosahedronGeometry(0.042, 0), [-0.07, 0.125, -0.01], undefined, [1.15, 0.55, 1.0]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.044, 0), [0.0, 0.024, 0.065], [0.2, 0.5, 0.1], [1.2, 0.72, 1.0]);
+    } else if (styleIdx === 4) {
+      push('bush', new THREE.IcosahedronGeometry(0.11, 0), [0.045, 0.074, -0.03], undefined, [1.12, 0.84, 1.02]);
+      push('moss', new THREE.IcosahedronGeometry(0.082, 0), [-0.075, 0.052, 0.04], undefined, [1.16, 0.72, 1.04]);
+      push('bushAlt', new THREE.IcosahedronGeometry(0.062, 0), [-0.05, 0.092, -0.05], undefined, [1.08, 0.76, 1.0]);
+      push('petalGold', new THREE.DodecahedronGeometry(0.017, 0), [0.06, 0.122, 0.04]);
+      push('petalGold', new THREE.DodecahedronGeometry(0.015, 0), [-0.08, 0.096, 0.06]);
+      push('petalCream', new THREE.DodecahedronGeometry(0.014, 0), [0.12, 0.092, -0.02]);
+    } else {
+      push('bush', new THREE.IcosahedronGeometry(0.115, 0), [-0.04, 0.072, -0.02], undefined, [1.15, 0.82, 1.05]);
+      push('bushAlt', new THREE.IcosahedronGeometry(0.085, 0), [0.085, 0.058, 0.035], undefined, [1.1, 0.82, 1.0]);
+      push('moss', new THREE.IcosahedronGeometry(0.068, 0), [-0.085, 0.045, 0.08], undefined, [1.15, 0.72, 1.05]);
+      push('moss', new THREE.IcosahedronGeometry(0.045, 0), [-0.01, 0.132, -0.01], undefined, [1.2, 0.65, 1.0]);
+    }
   } else if (variant === 'flowers_wild') {
-    // Wildflower meadow patch (red, gold & cream blooms on green stems)
-    push('moss', new THREE.IcosahedronGeometry(0.085, 0), [0, 0.016, 0], undefined, [1.65, 0.28, 1.45]);
-    addFlower(push, -0.07, -0.03, 0.11, 'petalRed', 0.12, -0.14);
-    addFlower(push, 0.02, -0.06, 0.13, 'petalGold', -0.08, 0.1);
-    addFlower(push, 0.08, 0.01, 0.10, 'petalCream', 0.1, 0.14);
-    addFlower(push, -0.03, 0.06, 0.095, 'petalGold', -0.12, -0.08);
-    addFlower(push, 0.03, 0.07, 0.08, 'petalRed', 0.08, 0.06);
-    addFlower(push, -0.09, 0.04, 0.075, 'petalCream', -0.06, -0.16);
+    if (styleIdx === 1) {
+      push('moss', new THREE.IcosahedronGeometry(0.088, 0), [0, 0.016, 0], undefined, [1.65, 0.28, 1.5]);
+      addFlower(push, -0.065, -0.04, 0.12, 'petalGold', 0.1, -0.12);
+      addFlower(push, 0.015, -0.05, 0.145, 'petalCream', -0.06, 0.08);
+      addFlower(push, 0.085, 0.0, 0.105, 'petalGold', 0.12, 0.14);
+      addFlower(push, -0.035, 0.065, 0.095, 'petalCream', -0.12, -0.08);
+      addFlower(push, 0.045, 0.06, 0.085, 'petalGold', 0.08, 0.06);
+      addFlower(push, -0.095, 0.025, 0.082, 'petalGold', -0.06, -0.14);
+      addFlower(push, 0.01, 0.015, 0.115, 'petalCream', 0.04, -0.05);
+    } else if (styleIdx === 2) {
+      push('moss', new THREE.IcosahedronGeometry(0.084, 0), [0, 0.016, 0], undefined, [1.6, 0.28, 1.4]);
+      addFlower(push, -0.06, -0.03, 0.135, 'petalRed', 0.08, -0.12);
+      addFlower(push, 0.03, -0.055, 0.145, 'petalRed', -0.08, 0.1);
+      addFlower(push, 0.075, 0.03, 0.11, 'petalRed', 0.12, 0.12);
+      addFlower(push, -0.03, 0.06, 0.105, 'petalCream', -0.1, -0.08);
+      addFlower(push, -0.09, 0.03, 0.088, 'petalRed', -0.04, -0.14);
+    } else if (styleIdx === 3) {
+      push('moss', new THREE.IcosahedronGeometry(0.075, 0), [-0.05, 0.014, 0.01], undefined, [1.9, 0.24, 1.0]);
+      push('bushAlt', new THREE.IcosahedronGeometry(0.06, 0), [0.06, 0.014, -0.01], undefined, [1.5, 0.24, 0.95]);
+      addFlower(push, -0.12, 0.02, 0.09, 'petalRed', 0.06, -0.14);
+      addFlower(push, -0.06, -0.01, 0.115, 'petalCream', -0.08, -0.06);
+      addFlower(push, 0.0, 0.01, 0.125, 'petalGold', 0.08, 0.04);
+      addFlower(push, 0.06, -0.02, 0.105, 'petalRed', -0.06, 0.1);
+      addFlower(push, 0.12, 0.01, 0.088, 'petalCream', 0.1, 0.14);
+    } else if (styleIdx === 4) {
+      push('moss', new THREE.IcosahedronGeometry(0.08, 0), [0, 0.018, 0], undefined, [1.45, 0.34, 1.35]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.032, 0), [0.09, 0.018, 0.06], [0.2, 0.5, 0.1], [1.2, 0.65, 1.0]);
+      addFlower(push, -0.04, -0.03, 0.16, 'petalGold', 0.06, -0.08);
+      addFlower(push, 0.02, -0.02, 0.175, 'petalRed', -0.05, 0.06);
+      addFlower(push, 0.05, 0.03, 0.135, 'petalCream', 0.1, 0.12);
+      addFlower(push, -0.07, 0.03, 0.12, 'petalCream', -0.1, -0.1);
+      addFlower(push, -0.01, 0.055, 0.11, 'petalGold', 0.08, 0.04);
+    } else {
+      push('moss', new THREE.IcosahedronGeometry(0.085, 0), [0, 0.016, 0], undefined, [1.65, 0.28, 1.45]);
+      addFlower(push, -0.07, -0.03, 0.11, 'petalRed', 0.12, -0.14);
+      addFlower(push, 0.02, -0.06, 0.13, 'petalGold', -0.08, 0.1);
+      addFlower(push, 0.08, 0.01, 0.10, 'petalCream', 0.1, 0.14);
+      addFlower(push, -0.03, 0.06, 0.095, 'petalGold', -0.12, -0.08);
+      addFlower(push, 0.03, 0.07, 0.08, 'petalRed', 0.08, 0.06);
+      addFlower(push, -0.09, 0.04, 0.075, 'petalCream', -0.06, -0.16);
+    }
   } else if (variant === 'planter_box') {
     // Terracotta trough planter with tulips, tiny side pot & copper watering can
     push('terracotta', new THREE.BoxGeometry(0.24, 0.086, 0.105), [-0.02, 0.043, -0.01]);
@@ -183,14 +248,40 @@ function buildDetailTemplate(variant: DetailVariant): CachedPart[] {
     push('copper', new THREE.CylinderGeometry(0.005, 0.009, 0.058, 5), [0.012, 0.04, 0.095], [0, 0, 1.0]);
     push('copper', new THREE.BoxGeometry(0.008, 0.038, 0.012), [0.082, 0.034, 0.095], [0, 0, -0.32]);
   } else if (variant === 'rocks_moss') {
-    // Low-poly angular grey boulders with soft green moss caps & pebble cluster
-    push('stone', new THREE.DodecahedronGeometry(0.11, 0), [-0.06, 0.072, -0.02], [0.2, 0.4, 0.1], [1.05, 0.92, 0.9]);
-    push('moss', new THREE.IcosahedronGeometry(0.062, 0), [-0.055, 0.135, -0.01], undefined, [1.25, 0.36, 1.05]);
-    push('stoneLight', new THREE.DodecahedronGeometry(0.078, 0), [0.075, 0.048, 0.03], [0.4, -0.5, 0.2], [1.1, 0.85, 0.95]);
-    push('moss', new THREE.IcosahedronGeometry(0.038, 0), [0.07, 0.09, 0.02], undefined, [1.2, 0.32, 1.0]);
-    push('stone', new THREE.DodecahedronGeometry(0.046, 0), [0.02, 0.028, -0.095], [0.1, 0.8, 0.3], [1.2, 0.72, 1.0]);
-    push('stoneLight', new THREE.IcosahedronGeometry(0.026, 0), [-0.12, 0.014, 0.09], undefined, [1.2, 0.55, 0.9]);
-    push('stone', new THREE.IcosahedronGeometry(0.022, 0), [0.14, 0.012, -0.05], undefined, [1.1, 0.55, 1.0]);
+    if (styleIdx === 1) {
+      push('moss', new THREE.IcosahedronGeometry(0.08, 0), [-0.02, 0.012, 0.0], undefined, [1.85, 0.22, 1.3]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.092, 0), [-0.07, 0.022, -0.02], [0.05, 0.3, 0.04], [1.25, 0.34, 1.0]);
+      push('stone', new THREE.DodecahedronGeometry(0.072, 0), [0.075, 0.018, 0.03], [0.04, -0.4, 0.06], [1.22, 0.32, 0.96]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.052, 0), [0.01, 0.015, -0.085], [0.02, 0.9, 0.04], [1.18, 0.3, 0.92]);
+      push('stone', new THREE.DodecahedronGeometry(0.028, 0), [-0.14, 0.012, 0.08], undefined, [1.2, 0.5, 0.95]);
+    } else if (styleIdx === 2) {
+      push('stone', new THREE.DodecahedronGeometry(0.092, 0), [-0.02, 0.115, -0.02], [0.08, 0.4, 0.06], [0.76, 1.48, 0.68]);
+      push('moss', new THREE.IcosahedronGeometry(0.048, 0), [-0.025, 0.215, -0.02], undefined, [1.15, 0.34, 1.0]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.068, 0), [0.078, 0.062, 0.02], [0.18, -0.5, -0.22], [0.85, 1.12, 0.78]);
+      push('stone', new THREE.DodecahedronGeometry(0.056, 0), [-0.095, 0.042, 0.05], [0.22, 0.7, 0.28], [1.05, 0.85, 0.9]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.028, 0), [0.11, 0.015, -0.075], undefined, [1.2, 0.6, 1.0]);
+    } else if (styleIdx === 3) {
+      push('stone', new THREE.DodecahedronGeometry(0.062, 0), [-0.11, 0.032, 0.03], [0.2, 0.5, 0.1], [1.15, 0.65, 0.95]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.048, 0), [-0.04, 0.025, -0.045], [0.1, 1.1, 0.2], [1.2, 0.62, 0.95]);
+      push('stone', new THREE.DodecahedronGeometry(0.058, 0), [0.05, 0.03, -0.05], [0.3, -0.6, 0.1], [1.1, 0.68, 0.92]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.042, 0), [0.12, 0.022, 0.02], [0.2, 0.3, 0.3], [1.15, 0.6, 0.95]);
+      push('stone', new THREE.DodecahedronGeometry(0.03, 0), [0.04, 0.016, 0.065], undefined, [1.2, 0.58, 1.0]);
+      push('moss', new THREE.IcosahedronGeometry(0.052, 0), [-0.08, 0.026, -0.04], undefined, [1.25, 0.45, 1.0]);
+    } else if (styleIdx === 4) {
+      push('stone', new THREE.DodecahedronGeometry(0.102, 0), [-0.075, 0.068, -0.01], [0.18, 0.6, 0.18], [0.95, 0.96, 0.92]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.095, 0), [0.072, 0.062, 0.01], [0.22, -0.4, -0.15], [0.96, 0.92, 0.9]);
+      push('moss', new THREE.IcosahedronGeometry(0.052, 0), [0.0, 0.038, 0.02], undefined, [1.1, 0.65, 1.25]);
+      push('moss', new THREE.IcosahedronGeometry(0.042, 0), [-0.07, 0.132, -0.01], undefined, [1.2, 0.34, 1.0]);
+      addFlower(push, 0.01, 0.04, 0.075, 'petalCream', 0.1, 0.08);
+    } else {
+      push('stone', new THREE.DodecahedronGeometry(0.11, 0), [-0.06, 0.072, -0.02], [0.2, 0.4, 0.1], [1.05, 0.92, 0.9]);
+      push('moss', new THREE.IcosahedronGeometry(0.062, 0), [-0.055, 0.135, -0.01], undefined, [1.25, 0.36, 1.05]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.078, 0), [0.075, 0.048, 0.03], [0.4, -0.5, 0.2], [1.1, 0.85, 0.95]);
+      push('moss', new THREE.IcosahedronGeometry(0.038, 0), [0.07, 0.09, 0.02], undefined, [1.2, 0.32, 1.0]);
+      push('stone', new THREE.DodecahedronGeometry(0.046, 0), [0.02, 0.028, -0.095], [0.1, 0.8, 0.3], [1.2, 0.72, 1.0]);
+      push('stoneLight', new THREE.DodecahedronGeometry(0.026, 0), [-0.12, 0.014, 0.09], undefined, [1.2, 0.55, 0.9]);
+      push('stone', new THREE.DodecahedronGeometry(0.022, 0), [0.14, 0.012, -0.05], undefined, [1.1, 0.55, 1.0]);
+    }
   } else if (variant === 'fence_straight') {
     // Straight picket fence running along X axis with stone end posts (sits cleanly on tile edge)
     addStonePillar(push, -0.44, 0, 0.22);
@@ -707,20 +798,23 @@ export function createFootbridgeMesh(): {
   return { group, glowMat, lightOffset };
 }
 
-export function createDetailVariantMesh(variant: DetailVariant): THREE.Group {
+export function createDetailVariantMesh(variant: DetailVariant, variantIdx = 0): THREE.Group {
   if (variant === 'level_crossing') {
     return createLevelCrossingMesh().group;
   }
   if (variant === 'footbridge') {
     return createFootbridgeMesh().group;
   }
-  let template = templateCache.get(variant);
+  const count = getDetailVariantCount(variant);
+  const idx = count > 1 ? ((Math.abs(Math.floor(variantIdx)) % count) + count) % count : 0;
+  const cacheKey = idx > 0 ? `${variant}:${idx}` : variant;
+  let template = templateCache.get(cacheKey);
   if (!template) {
     template =
       variant === 'lavender_field'
         ? buildLavenderFieldTemplate()
-        : buildDetailTemplate(variant);
-    templateCache.set(variant, template);
+        : buildDetailTemplate(variant, idx);
+    templateCache.set(cacheKey, template);
   }
   const group = new THREE.Group();
   for (const part of template) {

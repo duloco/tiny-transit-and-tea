@@ -228,24 +228,22 @@ export function generateProceduralMap(
             props.push({
               gx: x,
               gz: z,
-              type: rand() < 0.65 ? 'tree_willow' : 'bush_moss',
+              type: rand() < 0.65 ? 'cactus' : 'dry_scrub',
               rotY: rand() * Math.PI * 2,
             });
-          } else if (r < 0.09) {
+          } else if (r < 0.11) {
             props.push({
               gx: x,
               gz: z,
-              type: rand() < 0.78 ? 'rocks_moss' : 'bush_moss',
+              type: rand() < 0.52 ? 'cactus' : 'dry_scrub',
               rotY: rand() * Math.PI * 2,
-              offsetX: (rand() - 0.5) * 0.4,
-              offsetZ: (rand() - 0.5) * 0.4,
             });
           }
-        } else if (r < 0.16) {
+        } else if (r < 0.14) {
           props.push({
             gx: x,
             gz: z,
-            type: 'rocks_moss',
+            type: rand() < 0.6 ? 'dry_scrub' : 'rocks_moss',
             rotY: rand() * Math.PI * 2,
           });
         }

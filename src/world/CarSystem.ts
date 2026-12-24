@@ -129,9 +129,12 @@ export class CarSystem {
         }
       } else {
         car.curNode = stillThere;
-        // Re-validate exitDir in case neighbor changed
+        // Re-validate exitDir (and clear stale U-turn if a connecting road/ramp was just added!)
         const neighbors = this.roads.getConnectedNeighbors(stillThere);
-        if (!neighbors.some((n) => n.dir === car.exitDir)) {
+        if (
+          !neighbors.some((n) => n.dir === car.exitDir) ||
+          (car.isUTurn && neighbors.length > 1)
+        ) {
           const picked = this.pickExitDir(stillThere, car.entryDir);
           car.exitDir = picked.exitDir;
           car.isUTurn = picked.isUTurn;
@@ -327,11 +330,12 @@ export class CarSystem {
       wz = omt * omt * p0z + 2 * omt * t * ctrlZ + t * t * p2z;
     }
 
-    // Elevation (handles flat tiles, bridges, AND ramps seamlessly!)
+    // Elevation (compute directly from physical XZ position on ramp so cars NEVER sink or float!)
     let wy = this.roads.getLevelY(node.level);
     if (node.rampDir) {
-      const goingUp = exitDir === node.rampDir;
-      const hFrac = goingUp ? t : 1 - t;
+      const rVec = DIR_VEC[node.rampDir];
+      const localProj = (wx - center.x) * rVec.dx + (wz - center.z) * rVec.dz;
+      const hFrac = THREE.MathUtils.clamp(localProj + 0.5, 0, 1);
       wy += hFrac * LEVEL_STEP + 0.008;
     }
 

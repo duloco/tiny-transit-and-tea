@@ -16,9 +16,20 @@ import {
   createDetailVariantMesh,
   createFootbridgeMesh,
   createLevelCrossingMesh,
+  getDetailVariantCount,
   isFenceVariant,
   type DetailVariant,
 } from './DetailAssets';
+import {
+  createDesertFloraMesh,
+  getDesertFloraVariantCount,
+  type DesertFloraVariant,
+} from './DesertFloraAssets';
+import {
+  createAnimatedPropMesh,
+  type AnimatedPropVariant,
+  type SpinPart,
+} from './AnimatedPropAssets';
 import { CarSystem } from './CarSystem';
 import { RoadNetwork, type RoadDir, type SerializedRoadNode } from './RoadNetwork';
 import { generateProceduralMap } from './MapGenerator';
@@ -31,12 +42,36 @@ export type TreePropType =
   | 'tree_oak'
   | 'tree_willow'
   | 'tree_cypress';
+export type DesertFloraPropType = DesertFloraVariant;
+export type AnimatedPropType = AnimatedPropVariant;
 export type LampPropType = 'lantern' | 'lantern_iron' | 'lantern_garden' | 'lantern_harbor';
 export type DetailPropType = DetailVariant;
-export type PropType = TreePropType | LampPropType | DetailPropType | StructureKind;
+export type PropType =
+  | TreePropType
+  | DesertFloraPropType
+  | AnimatedPropType
+  | LampPropType
+  | DetailPropType
+  | StructureKind;
 
 export function isTreePropType(type: PropType): type is TreePropType {
   return type === 'tree' || type.startsWith('tree_');
+}
+
+export function isDesertFloraPropType(type: PropType): type is DesertFloraPropType {
+  return type === 'oasis' || type === 'cactus' || type === 'dry_scrub';
+}
+
+export function isAnimatedPropType(type: PropType): type is AnimatedPropType {
+  return type === 'windmill' || type === 'waterwheel';
+}
+
+function isTwoTilePropType(type: PropType): boolean {
+  return type === 'train_station' || type === 'sandstone_station' || type === 'oasis';
+}
+
+function isTwoTileStationType(type: PropType): boolean {
+  return type === 'train_station' || type === 'sandstone_station';
 }
 
 export function isLampPropType(type: PropType): type is LampPropType {
@@ -112,6 +147,7 @@ export interface WorldSnapshot {
     rotY: number;
     offsetX?: number;
     offsetZ?: number;
+    variant?: number;
   }[];
   tracks: {
     gx: number;
@@ -152,9 +188,11 @@ interface TileData {
     windowMat?: THREE.MeshStandardMaterial;
     passengers?: THREE.Group[];
     smokePuffs?: THREE.Mesh[];
+    spinParts?: SpinPart[];
     crossingArms?: THREE.Object3D[];
     crossingLampMat?: THREE.MeshStandardMaterial;
     crossingAngle?: number;
+    variant?: number;
     isPartner?: boolean;
     partnerGx?: number;
     partnerGz?: number;
@@ -204,6 +242,16 @@ export class DioramaScene {
   private readonly rampPreviewMesh: THREE.Mesh;
   private readonly structurePreviewGroup = new THREE.Group();
   private structurePreviewKind: PropType | null = null;
+  private desertVariantStep: Record<DesertFloraVariant, number> = {
+    oasis: 0,
+    cactus: 0,
+    dry_scrub: 0,
+  };
+  private detailVariantStep: Partial<Record<DetailVariant, number>> = {
+    bush_moss: 0,
+    flowers_wild: 0,
+    rocks_moss: 0,
+  };
   private previewCherryTree: THREE.Group | null = null;
   private previewPineTree: THREE.Group | null = null;
   private readonly bridgePreviewMesh: THREE.Mesh;
@@ -252,9 +300,10 @@ export class DioramaScene {
 
   // Shared prop materials to minimize shader/material allocations
 
-  private readonly undoStack: WorldSnapshot[] = [];
-  private readonly redoStack: WorldSnapshot[] = [];
-  private pendingBatchSnapshot: WorldSnapshot | null = null;
+  private static readonly MAX_UNDO_HISTORY = 40;
+  private readonly undoStack: string[] = [];
+  private readonly redoStack: string[] = [];
+  private pendingBatchSnapshot: string | null = null;
   private placementRotStep = 0;
   private autoRotateTrees = true;
   private readonly elevatedBridgeRamps = new Map<string, [number, number]>();
@@ -1000,12 +1049,20 @@ export class DioramaScene {
       const tree = createTreeVariantMesh(resolveTreeVariant(kind, 0, 0));
       makeTranslucent(tree);
       this.structurePreviewGroup.add(tree);
+    } else if (kind && isDesertFloraPropType(kind)) {
+      const flora = createDesertFloraMesh(kind, this.desertVariantStep[kind]);
+      makeTranslucent(flora);
+      this.structurePreviewGroup.add(flora);
+    } else if (kind && isAnimatedPropType(kind)) {
+      const { group } = createAnimatedPropMesh(kind);
+      makeTranslucent(group);
+      this.structurePreviewGroup.add(group);
     } else if (kind && isLampPropType(kind)) {
       const { group } = createLampVariantMesh(resolveLampVariant(kind));
       makeTranslucent(group);
       this.structurePreviewGroup.add(group);
     } else if (kind && isDetailPropType(kind)) {
-      const group = createDetailVariantMesh(kind);
+      const group = createDetailVariantMesh(kind, this.detailVariantStep[kind] ?? 0);
       makeTranslucent(group);
       this.structurePreviewGroup.add(group);
     } else if (kind) {
@@ -1018,6 +1075,52 @@ export class DioramaScene {
 
   public rotateStructure(delta: number): void {
     this.placementRotStep = (((this.placementRotStep + delta) % 4) + 4) % 4;
+    this.updateStructurePreview(this.lastHoveredTile);
+  }
+
+  private rebuildDesertPreview(kind: DesertFloraVariant): void {
+    while (this.structurePreviewGroup.children.length > 0) {
+      const child = this.structurePreviewGroup.children[0];
+      this.structurePreviewGroup.remove(child);
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
+      });
+    }
+    const flora = createDesertFloraMesh(kind, this.desertVariantStep[kind]);
+    flora.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = (obj.material as THREE.Material).clone();
+        mat.transparent = true;
+        mat.opacity = 0.55;
+        mat.depthWrite = false;
+        obj.material = mat;
+        obj.castShadow = false;
+      }
+    });
+    this.structurePreviewGroup.add(flora);
+    this.updateStructurePreview(this.lastHoveredTile);
+  }
+
+  private rebuildDetailPreview(kind: DetailVariant): void {
+    while (this.structurePreviewGroup.children.length > 0) {
+      const child = this.structurePreviewGroup.children[0];
+      this.structurePreviewGroup.remove(child);
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
+      });
+    }
+    const group = createDetailVariantMesh(kind, this.detailVariantStep[kind] ?? 0);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = (obj.material as THREE.Material).clone();
+        mat.transparent = true;
+        mat.opacity = 0.55;
+        mat.depthWrite = false;
+        obj.material = mat;
+        obj.castShadow = false;
+      }
+    });
+    this.structurePreviewGroup.add(group);
     this.updateStructurePreview(this.lastHoveredTile);
   }
 
@@ -1051,7 +1154,8 @@ export class DioramaScene {
       partner.kind === 'summit' ||
       partner.prop ||
       this.getSurfaceLevel(partner) !== anchorLvl ||
-      this.tracks.hasNode(partner.gx, partner.gz, anchorLvl)
+      this.tracks.hasNode(partner.gx, partner.gz, anchorLvl) ||
+      this.roads.hasNode(partner.gx, partner.gz, anchorLvl)
     ) {
       return null;
     }
@@ -1238,6 +1342,7 @@ export class DioramaScene {
     }
     const isCross = this.structurePreviewKind === 'level_crossing';
     const isFootbridge = this.structurePreviewKind === 'footbridge';
+    const isWaterwheel = this.structurePreviewKind === 'waterwheel';
     const isSubTilePreview = isSubTilePropType(this.structurePreviewKind);
     const world = this.gridToWorld(tile.gx, tile.gz);
     const snap = isSubTilePreview
@@ -1266,13 +1371,13 @@ export class DioramaScene {
       this.isSubTileClearOnTrackOrRoad(tile, this.structurePreviewKind, snap.ox, snap.oz);
     const isInvalid = isCross
       ? !hasTrack || isCrossRamp || Boolean(tile.prop)
-      : isFootbridge
+      : isFootbridge || isWaterwheel
         ? tile.kind !== 'water' || hasTrack || hasRoad || Boolean(tile.prop)
         : tile.kind === 'water' ||
           tile.kind === 'summit' ||
           ((hasTrack || hasRoad) && !safeSubTileOnPath) ||
           Boolean(tile.prop && (!isSubTilePreview || !canHostSubTileProps(tile.prop.type))) ||
-          (this.structurePreviewKind === 'train_station' && !this.canOccupyPartner(tile, rotY)) ||
+          (isTwoTilePropType(this.structurePreviewKind) && !this.canOccupyPartner(tile, rotY)) ||
           (isSubTilePreview && this.hasLampAtOffset(tile, snap.ox, snap.oz));
 
     if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
@@ -1283,9 +1388,11 @@ export class DioramaScene {
     this.setPreviewInvalidTint(isInvalid);
     const previewY = isFootbridge
       ? 0.36
-      : isCross && (crossLvl > this.getSurfaceLevel(tile) || tile.kind === 'water')
-        ? 0.36 + (crossLvl - 1) * LEVEL_STEP + 0.025
-        : tile.topY;
+      : isWaterwheel
+        ? 0.14
+        : isCross && (crossLvl > this.getSurfaceLevel(tile) || tile.kind === 'water')
+          ? 0.36 + (crossLvl - 1) * LEVEL_STEP + 0.025
+          : tile.topY;
     this.structurePreviewGroup.position.set(world.x + snap.ox, previewY, world.z + snap.oz);
     this.structurePreviewGroup.rotation.y = rotY;
     this.structurePreviewGroup.visible = true;
@@ -1912,21 +2019,39 @@ export class DioramaScene {
     this.placeProp(tile, 'level_crossing', true, undefined, undefined, undefined, level);
   }
 
-  public placeRoad(tile: TileData): boolean {
+  public placeRoad(tile: TileData, dragFromTile?: TileData | null): boolean {
     if (tile.kind === 'summit') return false;
-    const targetLvl =
-      this.buildLevelLock !== null ? this.buildLevelLock : this.getSurfaceLevel(tile);
+    const surfLvl = this.getSurfaceLevel(tile);
+    const targetLvl = this.buildLevelLock !== null ? this.buildLevelLock : surfLvl;
     const hasPropBlocking =
-      Boolean(tile.prop && tile.prop.type !== 'level_crossing') &&
-      this.getSurfaceLevel(tile) === targetLvl;
+      Boolean(tile.prop && tile.prop.type !== 'level_crossing') && surfLvl === targetLvl;
     if (hasPropBlocking) return false;
 
-    const surfLvl = this.getSurfaceLevel(tile);
-    const isBridge = targetLvl > surfLvl || (tile.kind === 'water' && targetLvl === 1);
+    let isBridge = targetLvl > surfLvl || (tile.kind === 'water' && targetLvl === 1);
     let rampDir: RoadDir | null = null;
     if (tile.rampDir && surfLvl === targetLvl) {
       const [dx, dz] = tile.rampDir;
       rampDir = dx > 0 ? 'E' : dx < 0 ? 'W' : dz > 0 ? 'S' : 'N';
+    } else if (
+      dragFromTile &&
+      this.buildLevelLock === null &&
+      tile.kind !== 'water' &&
+      dragFromTile.kind !== 'water' &&
+      Math.abs(dragFromTile.gx - tile.gx) + Math.abs(dragFromTile.gz - tile.gz) === 1
+    ) {
+      // Only when actively dragging downhill by 1 level from an existing road: auto-create road ramp
+      const prevLvl = this.getSurfaceLevel(dragFromTile);
+      if (prevLvl - surfLvl === 1 && this.roads.hasNode(dragFromTile.gx, dragFromTile.gz, prevLvl)) {
+        const dx = dragFromTile.gx - tile.gx;
+        const dz = dragFromTile.gz - tile.gz;
+        rampDir = dx > 0 ? 'E' : dx < 0 ? 'W' : dz > 0 ? 'S' : 'N';
+        isBridge = true; // Preserve ramp in syncRoads() without altering terrain mesh
+      }
+    }
+    // Never downgrade an already-placed road ramp when dragging across/re-hitting it with flat road
+    const existing = this.roads.getNode(tile.gx, tile.gz, targetLvl);
+    if (existing?.rampDir && !rampDir) {
+      return false;
     }
     const added = this.roads.addNode(tile.gx, tile.gz, targetLvl, isBridge, rampDir);
     if (!added) return false;
@@ -2060,6 +2185,7 @@ export class DioramaScene {
     explicitOffset?: { ox: number; oz: number },
     clickPoint?: THREE.Vector3 | null,
     explicitLevel?: number,
+    explicitVariant?: number,
   ): boolean {
     const surfLvl = this.getSurfaceLevel(tile);
     const hasTrack = this.tracks.hasNode(tile.gx, tile.gz, surfLvl);
@@ -2095,6 +2221,55 @@ export class DioramaScene {
         crossingArms: arms,
         crossingLampMat: lampMat,
         crossingAngle: 1.25,
+      };
+      this.refreshActivePropTile(tile);
+      return true;
+    }
+
+    if (type === 'waterwheel') {
+      if (tile.kind !== 'water' || hasTrack || this.roads.hasNode(tile.gx, tile.gz, surfLvl) || tile.prop) {
+        return false;
+      }
+      const world = this.gridToWorld(tile.gx, tile.gz);
+      const { group, spinParts, glowMat, lightOffset } = createAnimatedPropMesh('waterwheel');
+      group.position.set(world.x, 0.14, world.z);
+      group.rotation.y =
+        explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
+      const initialScale = animate ? 0.01 : 1;
+      group.scale.setScalar(initialScale);
+      this.root.add(group);
+      tile.prop = {
+        type,
+        mesh: group,
+        spawnAge: animate ? 0 : 0.35,
+        phase: (tile.gx * 1.7 + tile.gz * 2.3) % (Math.PI * 2),
+        spinParts,
+        glowMat,
+        lightOffset,
+      };
+      this.refreshActivePropTile(tile);
+      return true;
+    }
+
+    if (type === 'windmill') {
+      if (tile.kind === 'water' || tile.kind === 'summit' || hasTrack || this.roads.hasNode(tile.gx, tile.gz, surfLvl) || tile.prop) {
+        return false;
+      }
+      const world = this.gridToWorld(tile.gx, tile.gz);
+      const { group, spinParts, windowMat } = createAnimatedPropMesh('windmill');
+      group.position.set(world.x, tile.topY, world.z);
+      group.rotation.y =
+        explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
+      const initialScale = animate ? 0.01 : 1;
+      group.scale.setScalar(initialScale);
+      this.root.add(group);
+      tile.prop = {
+        type,
+        mesh: group,
+        spawnAge: animate ? 0 : 0.35,
+        phase: (tile.gx * 1.7 + tile.gz * 2.3) % (Math.PI * 2),
+        spinParts,
+        windowMat,
       };
       this.refreshActivePropTile(tile);
       return true;
@@ -2175,6 +2350,55 @@ export class DioramaScene {
       mesh.scale.setScalar(initialScale);
       this.root.add(mesh);
       tile.prop = { type, mesh, spawnAge: initialAge, phase };
+    } else if (isDesertFloraPropType(type)) {
+      const rotY =
+        explicitRotY !== undefined
+          ? explicitRotY
+          : type !== 'oasis' && this.autoRotateTrees
+            ? Math.random() * Math.PI * 2
+            : this.placementRotStep * (Math.PI / 2);
+      const partnerTile = type === 'oasis' ? this.canOccupyPartner(tile, rotY) : null;
+      if (type === 'oasis' && !partnerTile) {
+        return false;
+      }
+      const variant =
+        explicitVariant !== undefined ? explicitVariant : this.desertVariantStep[type];
+      const mesh = createDesertFloraMesh(type, variant);
+      mesh.position.set(world.x, tile.topY, world.z);
+      mesh.rotation.y = rotY;
+      mesh.scale.setScalar(initialScale);
+      this.root.add(mesh);
+      tile.prop = {
+        type,
+        mesh,
+        spawnAge: initialAge,
+        phase,
+        variant,
+        partnerGx: partnerTile?.gx,
+        partnerGz: partnerTile?.gz,
+      };
+      // Advance variation only on user placement so preview & placed piece always match
+      if (explicitVariant === undefined) {
+        const count = getDesertFloraVariantCount(type);
+        this.desertVariantStep[type] = (this.desertVariantStep[type] + 1) % count;
+        if (this.structurePreviewKind === type) {
+          this.rebuildDesertPreview(type);
+        }
+      }
+      if (partnerTile) {
+        const stub = new THREE.Group();
+        stub.rotation.y = rotY;
+        partnerTile.prop = {
+          type,
+          mesh: stub,
+          spawnAge: 1,
+          phase: 0,
+          isPartner: true,
+          partnerGx: tile.gx,
+          partnerGz: tile.gz,
+        };
+        this.refreshActivePropTile(partnerTile);
+      }
     } else if (isLampPropType(type) || isDetailPropType(type)) {
       const snap = explicitOffset
         ? { ox: explicitOffset.ox, oz: explicitOffset.oz, autoRotY: undefined }
@@ -2206,7 +2430,14 @@ export class DioramaScene {
           offsetZ: snap.oz || undefined,
         };
       } else {
-        const group = createDetailVariantMesh(type);
+        const count = getDetailVariantCount(type);
+        const variant =
+          count > 1
+            ? explicitVariant !== undefined
+              ? explicitVariant
+              : (this.detailVariantStep[type] ?? 0)
+            : undefined;
+        const group = createDetailVariantMesh(type, variant ?? 0);
         group.position.set(world.x + snap.ox, tile.topY, world.z + snap.oz);
         group.rotation.y = rotY;
         group.scale.setScalar(initialScale);
@@ -2216,9 +2447,17 @@ export class DioramaScene {
           mesh: group,
           spawnAge: initialAge,
           phase,
+          variant,
           offsetX: snap.ox || undefined,
           offsetZ: snap.oz || undefined,
         };
+        // Advance variation only on user placement so preview & placed piece always match
+        if (count > 1 && explicitVariant === undefined) {
+          this.detailVariantStep[type] = ((this.detailVariantStep[type] ?? 0) + 1) % count;
+          if (this.structurePreviewKind === type) {
+            this.rebuildDetailPreview(type);
+          }
+        }
       }
       if (!tile.prop) {
         tile.prop = entry;
@@ -2232,8 +2471,8 @@ export class DioramaScene {
     } else {
       const rotY =
         explicitRotY !== undefined ? explicitRotY : this.placementRotStep * (Math.PI / 2);
-      const partnerTile = type === 'train_station' ? this.canOccupyPartner(tile, rotY) : null;
-      if (type === 'train_station' && !partnerTile) {
+      const partnerTile = isTwoTileStationType(type) ? this.canOccupyPartner(tile, rotY) : null;
+      if (isTwoTileStationType(type) && !partnerTile) {
         return false;
       }
 
@@ -2808,7 +3047,7 @@ export class DioramaScene {
       const nb = this.tiles[gx + d.dx]?.[gz + d.dz];
       if (!nb || this.getSurfaceLevel(nb) !== level) continue;
       const prop = nb.prop;
-      if (!prop || prop.type !== 'train_station') {
+      if (!prop || !isTwoTileStationType(prop.type)) {
         continue;
       }
       // Only stop when the train is in front of the station's platform (+Z local axis)
@@ -2818,9 +3057,9 @@ export class DioramaScene {
       if (nb.gx + frontDx !== gx || nb.gz + frontDz !== gz) {
         continue;
       }
-      // For the 2-tile train station, stop only on the 2nd tile along the train's direction of travel
+      // For 2-tile stations, stop only on the 2nd tile along the train's direction of travel
       if (
-        prop.type === 'train_station' &&
+        isTwoTileStationType(prop.type) &&
         prop.partnerGx !== undefined &&
         prop.partnerGz !== undefined &&
         (moveDx !== 0 || moveDz !== 0)
@@ -2838,32 +3077,43 @@ export class DioramaScene {
 
   public beginEditBatch(): void {
     if (!this.pendingBatchSnapshot) {
-      this.pendingBatchSnapshot = this.captureSnapshot();
+      this.pendingBatchSnapshot = JSON.stringify(this.captureSnapshot());
     }
   }
 
   public commitEditBatch(changed: boolean): void {
     if (changed && this.pendingBatchSnapshot) {
-      this.undoStack.push(this.pendingBatchSnapshot);
-      if (this.undoStack.length > 40) this.undoStack.shift();
-      this.redoStack.length = 0;
+      const current = JSON.stringify(this.captureSnapshot());
+      if (current !== this.pendingBatchSnapshot) {
+        this.undoStack.push(this.pendingBatchSnapshot);
+        if (this.undoStack.length > DioramaScene.MAX_UNDO_HISTORY) {
+          this.undoStack.shift();
+        }
+        this.redoStack.length = 0;
+      }
     }
     this.pendingBatchSnapshot = null;
   }
 
   public undo(): boolean {
-    const snap = this.undoStack.pop();
-    if (!snap) return false;
-    this.redoStack.push(this.captureSnapshot());
-    this.restoreSnapshot(snap);
+    const raw = this.undoStack.pop();
+    if (!raw) return false;
+    this.redoStack.push(JSON.stringify(this.captureSnapshot()));
+    if (this.redoStack.length > DioramaScene.MAX_UNDO_HISTORY) {
+      this.redoStack.shift();
+    }
+    this.restoreSnapshot(JSON.parse(raw) as WorldSnapshot);
     return true;
   }
 
   public redo(): boolean {
-    const snap = this.redoStack.pop();
-    if (!snap) return false;
-    this.undoStack.push(this.captureSnapshot());
-    this.restoreSnapshot(snap);
+    const raw = this.redoStack.pop();
+    if (!raw) return false;
+    this.undoStack.push(JSON.stringify(this.captureSnapshot()));
+    if (this.undoStack.length > DioramaScene.MAX_UNDO_HISTORY) {
+      this.undoStack.shift();
+    }
+    this.restoreSnapshot(JSON.parse(raw) as WorldSnapshot);
     return true;
   }
 
@@ -2898,6 +3148,8 @@ export class DioramaScene {
     let lavender = 0;
     let footbridges = 0;
     let details = 0;
+    let desertFlora = 0;
+    let oasis = 0;
     const stations = {
       tea_house: false,
       bakery: false,
@@ -2908,16 +3160,19 @@ export class DioramaScene {
 
     const countEntry = (t: PropType) => {
       if (isTreePropType(t)) trees++;
+      else if (t === 'oasis') oasis++;
+      else if (t === 'cactus' || t === 'dry_scrub') desertFlora++;
+      else if (t === 'windmill' || t === 'waterwheel') footbridges++;
       else if (isLampPropType(t)) lanterns++;
       else if (t === 'lavender_field') lavender++;
       else if (t === 'footbridge') footbridges++;
       else if (isDetailPropType(t)) details++;
-      else if (t === 'cottage') cottages++;
-      else if (t === 'tea_house') stations.tea_house = true;
-      else if (t === 'bakery') stations.bakery = true;
+      else if (t === 'cottage' || t === 'adobe_house') cottages++;
+      else if (t === 'tea_house' || t === 'oasis_tent') stations.tea_house = true;
+      else if (t === 'bakery' || t === 'spice_market') stations.bakery = true;
       else if (t === 'greenhouse') stations.greenhouse = true;
-      else if (t === 'observatory') stations.observatory = true;
-      else if (t === 'train_station') stations.train_station = true;
+      else if (t === 'observatory' || t === 'wind_tower') stations.observatory = true;
+      else if (t === 'train_station' || t === 'sandstone_station') stations.train_station = true;
     };
 
     for (let x = 0; x < this.gridSize; x++) {
@@ -2946,6 +3201,8 @@ export class DioramaScene {
       lavender,
       footbridges,
       details,
+      desertFlora,
+      oasis,
       carsActive: this.cars.getActiveCarCount() > 0,
       stations,
       isTwilight,
@@ -3180,7 +3437,7 @@ export class DioramaScene {
           prop.mesh.rotation.x = Math.cos(elapsed * 1.2 + prop.phase) * 0.02;
         }
 
-        if ((isLampPropType(prop.type) || prop.type === 'footbridge') && prop.glowMat) {
+        if ((isLampPropType(prop.type) || prop.type === 'footbridge' || prop.type === 'waterwheel') && prop.glowMat) {
           if (lanternLit) {
             const flicker = 0.92 + Math.sin(elapsed * 5.2 + prop.phase) * 0.08;
             prop.glowMat.emissiveIntensity = (0.4 + effectiveLantern * 1.1) * flicker;
@@ -3189,11 +3446,17 @@ export class DioramaScene {
                 mesh: prop.mesh,
                 lightOffset: prop.lightOffset,
                 phase: prop.phase,
-                isFootbridge: prop.type === 'footbridge',
+                isFootbridge: prop.type === 'footbridge' || prop.type === 'waterwheel',
               });
             }
           } else {
             prop.glowMat.emissiveIntensity = 0.35;
+          }
+        }
+
+        if (prop.spinParts) {
+          for (const part of prop.spinParts) {
+            part.obj.rotation[part.axis] += part.speed * dt;
           }
         }
 
@@ -4091,25 +4354,29 @@ export class DioramaScene {
           });
         }
         if (tile.prop && !tile.prop.isPartner) {
-          props.push({
+          const entry: WorldSnapshot['props'][number] = {
             gx: x,
             gz: z,
             type: tile.prop.type,
             rotY: tile.prop.mesh.rotation.y,
-            offsetX: tile.prop.offsetX,
-            offsetZ: tile.prop.offsetZ,
-          });
+          };
+          if (tile.prop.offsetX) entry.offsetX = tile.prop.offsetX;
+          if (tile.prop.offsetZ) entry.offsetZ = tile.prop.offsetZ;
+          if (tile.prop.variant !== undefined) entry.variant = tile.prop.variant;
+          props.push(entry);
         }
         if (tile.extraLamps) {
           for (const lamp of tile.extraLamps) {
-            props.push({
+            const entry: WorldSnapshot['props'][number] = {
               gx: x,
               gz: z,
               type: lamp.type,
               rotY: lamp.mesh.rotation.y,
-              offsetX: lamp.offsetX,
-              offsetZ: lamp.offsetZ,
-            });
+            };
+            if (lamp.offsetX) entry.offsetX = lamp.offsetX;
+            if (lamp.offsetZ) entry.offsetZ = lamp.offsetZ;
+            if (lamp.variant !== undefined) entry.variant = lamp.variant;
+            props.push(entry);
           }
         }
       }
@@ -4118,29 +4385,34 @@ export class DioramaScene {
     const tracks: WorldSnapshot['tracks'] = [];
     for (const node of this.tracks.getAllNodes()) {
       const elevRamp = this.elevatedBridgeRamps.get(`${node.gx},${node.gz},${node.level}`);
-      tracks.push({
+      const tEntry: WorldSnapshot['tracks'][number] = {
         gx: node.gx,
         gz: node.gz,
         level: node.level,
         switchBranch: node.switchBranch,
-        isTunnel: node.isTunnel || undefined,
-        isBridge: node.isWater || undefined,
-        rampDir: elevRamp ? ([...elevRamp] as [number, number]) : undefined,
-        openDirs: node.tunnelOpenDirs ? Array.from(node.tunnelOpenDirs) : undefined,
-        portalLabel: node.portalLabel || undefined,
-      });
+      };
+      if (node.isTunnel) tEntry.isTunnel = true;
+      if (node.isWater) tEntry.isBridge = true;
+      if (elevRamp) tEntry.rampDir = [elevRamp[0], elevRamp[1]];
+      if (node.tunnelOpenDirs && node.tunnelOpenDirs.size > 0) {
+        tEntry.openDirs = Array.from(node.tunnelOpenDirs);
+      }
+      if (node.portalLabel) tEntry.portalLabel = node.portalLabel;
+      tracks.push(tEntry);
     }
-    return {
+    const roads = this.roads.serialize();
+    const snap: WorldSnapshot = {
       gridSize: this.gridSize,
-      seed: this.currentSeed || undefined,
       theme: this.currentTheme,
       terrain,
       props,
       tracks,
-      manualRamps,
-      roads: this.roads.serialize(),
-      summitVariants: summitVariants.length > 0 ? summitVariants : undefined,
     };
+    if (this.currentSeed) snap.seed = this.currentSeed;
+    if (manualRamps.length > 0) snap.manualRamps = manualRamps;
+    if (roads.length > 0) snap.roads = roads;
+    if (summitVariants.length > 0) snap.summitVariants = summitVariants;
+    return snap;
   }
 
   private restoreSnapshot(snap: WorldSnapshot): void {
@@ -4273,6 +4545,9 @@ export class DioramaScene {
           p.offsetX !== undefined || p.offsetZ !== undefined
             ? { ox: p.offsetX ?? 0, oz: p.offsetZ ?? 0 }
             : undefined,
+          undefined,
+          undefined,
+          p.variant,
         );
       }
     }

@@ -599,6 +599,33 @@ canvas:active {
   border-color: var(--accent);
 }
 
+.seed-input:disabled {
+  opacity: 0.68;
+  cursor: not-allowed;
+  background: rgba(235, 224, 206, 0.55);
+}
+
+.seed-random-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.85);
+  border: 1px solid var(--border-warm);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-main);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.seed-random-toggle input[type='checkbox'] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
 .map-size-btn {
   border: 1px solid var(--border-warm) !important;
   padding: 7px 14px !important;

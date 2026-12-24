@@ -9,6 +9,8 @@ export interface WorldStats {
   lavender: number;
   footbridges: number;
   details: number;
+  desertFlora: number;
+  oasis: number;
   carsActive: boolean;
   stations: {
     tea_house: boolean;
@@ -111,6 +113,14 @@ export const POSTCARDS: PostcardDef[] = [
     hint: 'Coloque uma Ponte de Pedestres sobre a água.',
     check: (s) => s.footbridges >= 1,
   },
+  {
+    id: 'oasis_shade',
+    title: 'Sombras do Oásis',
+    sender: 'Botânico Caio',
+    message: 'Entre cactos floridos e palmeiras frescas, o pequeno lago turquesa virou parada obrigatória!',
+    hint: 'Plante um Oásis e pelo menos 2 Cactos ou Arbustos Secos.',
+    check: (s) => s.oasis >= 1 && s.desertFlora >= 2,
+  },
 ];
 
 export class CozyScore {
@@ -140,6 +150,8 @@ export class CozyScore {
       stats.cottages * 5 +
       stats.lavender * 3 +
       stats.footbridges * 4 +
+      stats.desertFlora * 2 +
+      stats.oasis * 8 +
       stats.details * 1 +
       (stats.stations.tea_house ? 8 : 0) +
       (stats.stations.bakery ? 8 : 0) +

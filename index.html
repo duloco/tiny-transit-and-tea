@@ -170,6 +170,7 @@
           </div>
           <div class="pill object-subcats hidden" id="object-subcats" role="group" aria-label="Subcategorias de Objetos">
             <button class="chip mini-chip active" data-obj-sub="trees">Árvores</button>
+            <button class="chip mini-chip" data-obj-sub="desert">Deserto</button>
             <button class="chip mini-chip" data-obj-sub="lamps">Postes</button>
             <button class="chip mini-chip" data-obj-sub="details">Detalhes</button>
           </div>
@@ -193,6 +194,18 @@
             <button class="chip thumb-chip" data-tool="tree_cypress" data-group="objects" data-obj-sub="trees" title="Cipreste">
               <img class="tree-thumb" data-tree-thumb="cypress" alt="Cipreste" />
               <span>Cipreste</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="oasis" data-group="objects" data-obj-sub="desert" title="Oásis com Palmeiras (2 tiles · Shift+Scroll/R para girar)">
+              <img class="tree-thumb" data-desert-thumb="oasis" alt="Oásis" />
+              <span>Oásis</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="cactus" data-group="objects" data-obj-sub="desert" title="Cactos Saguaro e Figo-da-Índia">
+              <img class="tree-thumb" data-desert-thumb="cactus" alt="Cactos" />
+              <span>Cactos</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="dry_scrub" data-group="objects" data-obj-sub="desert" title="Arbusto Seco e Feno-Rolador">
+              <img class="tree-thumb" data-desert-thumb="dry_scrub" alt="Arbusto Seco" />
+              <span>Arbusto</span>
             </button>
             <button class="chip thumb-chip" data-tool="lantern_iron" data-group="objects" data-obj-sub="lamps" title="Poste Clássico (Shift+Scroll/R para girar)">
               <img class="tree-thumb" data-lamp-thumb="iron" alt="Poste Clássico" />
@@ -255,6 +268,14 @@
               <img class="tree-thumb" data-detail-thumb="footbridge" alt="Ponte" />
               <span>Ponte</span>
             </button>
+            <button class="chip thumb-chip" data-tool="windmill" data-group="objects" data-obj-sub="details" title="Moinho de Vento animado (Shift+Scroll/R para girar)">
+              <img class="tree-thumb" data-anim-thumb="windmill" alt="Moinho de Vento" />
+              <span>Moinho</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="waterwheel" data-group="objects" data-obj-sub="details" title="Roda d’Água animada (coloque sobre um tile de água)">
+              <img class="tree-thumb" data-anim-thumb="waterwheel" alt="Roda d’Água" />
+              <span>Roda d’Água</span>
+            </button>
 
             <button class="chip thumb-chip" data-tool="cottage" data-group="structures" title="Casa">
               <img class="tree-thumb" data-structure-thumb="cottage" alt="Casa" />
@@ -279,6 +300,26 @@
             <button class="chip thumb-chip" data-tool="train_station" data-group="structures" title="Estação de trem (2 tiles de largura)">
               <img class="tree-thumb" data-structure-thumb="train_station" alt="Estação" />
               <span>Estação</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="adobe_house" data-group="structures" title="Casa de Adobe">
+              <img class="tree-thumb" data-structure-thumb="adobe_house" alt="Casa de Adobe" />
+              <span>Adobe</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="oasis_tent" data-group="structures" title="Tenda / Casa de Chá do Oásis">
+              <img class="tree-thumb" data-structure-thumb="oasis_tent" alt="Tenda do Oásis" />
+              <span>Tenda Chá</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="spice_market" data-group="structures" title="Mercado de Especiarias">
+              <img class="tree-thumb" data-structure-thumb="spice_market" alt="Mercado de Especiarias" />
+              <span>Mercado</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="wind_tower" data-group="structures" title="Torre de Vento / Observatório do Deserto">
+              <img class="tree-thumb" data-structure-thumb="wind_tower" alt="Torre de Vento" />
+              <span>Torre Vento</span>
+            </button>
+            <button class="chip thumb-chip" data-tool="sandstone_station" data-group="structures" title="Estação de Arenito (2 tiles de largura)">
+              <img class="tree-thumb" data-structure-thumb="sandstone_station" alt="Estação de Arenito" />
+              <span>Est. Arenito</span>
             </button>
 
             <button class="chip" data-tool="track" data-group="rails" title="Trilho de Trem">
@@ -428,8 +469,12 @@
               placeholder="Ex.: vale-do-cha"
               maxlength="24"
               aria-label="Seed do mapa"
+              disabled
             />
-            <button class="chip map-size-btn" id="seed-random-btn" type="button">Aleatória</button>
+            <label class="seed-random-toggle" title="Gerar sempre uma seed aleatória ao clicar no tamanho">
+              <input type="checkbox" id="seed-random-chk" checked />
+              <span>Aleatória</span>
+            </label>
           </div>
           <div class="settings-btn-row">
             <button class="chip map-size-btn" data-new-map="16" data-map-mode="generative">16×16</button>
