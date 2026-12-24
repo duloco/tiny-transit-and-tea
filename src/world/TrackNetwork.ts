@@ -549,6 +549,96 @@ export class TrackNetwork {
     return TRACK_DIRS.filter((d) => this.getConnectedNeighbor(node, d) !== null);
   }
 
+  /**
+   * Finds a track node belonging to a genuine closed train-traversable circuit
+   * (no 180-degree U-turns), respecting levels, directional ramps, and matched portals.
+   */
+  public findLoopStartNode(minCycleNodes = 4): TrackNode | null {
+    const allNodes = Array.from(this.nodes.values());
+    if (allNodes.length < minCycleNodes) return null;
+
+    const getOutTransitions = (
+      node: TrackNode,
+      entryDir: DirKey,
+    ): { next: TrackNode; nextEntry: DirKey }[] => {
+      const out: { next: TrackNode; nextEntry: DirKey }[] = [];
+      const portalEdge = node.portalLabel ? this.getEdgeDir(node) : null;
+      const portalPartner = portalEdge ? this.findPortalPartner(node) : null;
+
+      for (const d of TRACK_DIRS) {
+        if (d.key === entryDir) continue;
+        if (portalPartner && d.key === portalEdge) {
+          const partnerEdge = this.getEdgeDir(portalPartner);
+          if (partnerEdge) {
+            out.push({ next: portalPartner, nextEntry: partnerEdge });
+          }
+          continue;
+        }
+        const nb = this.getConnectedNeighbor(node, d);
+        if (nb) {
+          out.push({ next: nb, nextEntry: d.opposite });
+        }
+      }
+      return out;
+    };
+
+    const visitedGlobal = new Set<string>();
+    const onStackIndex = new Map<string, number>();
+    const pathNodes: TrackNode[] = [];
+
+    const stateKey = (n: TrackNode, entry: DirKey): string =>
+      `${n.gx},${n.gz},${n.level}:${entry}`;
+
+    const dfs = (node: TrackNode, entry: DirKey): TrackNode | null => {
+      const sk = stateKey(node, entry);
+      const stackIdx = onStackIndex.get(sk);
+      if (stackIdx !== undefined) {
+        // Count distinct track nodes in the cycle slice
+        const distinct = new Set<string>();
+        for (let i = stackIdx; i < pathNodes.length; i++) {
+          const p = pathNodes[i];
+          distinct.add(`${p.gx},${p.gz},${p.level}`);
+        }
+        if (distinct.size >= minCycleNodes) {
+          return pathNodes[stackIdx];
+        }
+        return null;
+      }
+      if (visitedGlobal.has(sk)) return null;
+
+      visitedGlobal.add(sk);
+      onStackIndex.set(sk, pathNodes.length);
+      pathNodes.push(node);
+
+      for (const t of getOutTransitions(node, entry)) {
+        const hit = dfs(t.next, t.nextEntry);
+        if (hit) return hit;
+      }
+
+      pathNodes.pop();
+      onStackIndex.delete(sk);
+      return null;
+    };
+
+    for (const start of allNodes) {
+      const dirs = this.getConnectedDirs(start);
+      const portalEdge = start.portalLabel ? this.getEdgeDir(start) : null;
+      const hasPortal = Boolean(portalEdge && this.findPortalPartner(start));
+      // Nodes on a real circuit always have degree >= 2 (counting matched portal)
+      if (dirs.length + (hasPortal ? 1 : 0) < 2) continue;
+
+      for (const d of dirs) {
+        const found = dfs(start, d.key);
+        if (found) return found;
+      }
+      if (hasPortal && portalEdge) {
+        const found = dfs(start, portalEdge);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
   public isTJunction(gx: number, gz: number, level: number): boolean {
     const node = this.nodes.get(this.key(gx, gz, level));
     if (!node) return false;

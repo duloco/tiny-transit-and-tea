@@ -188,6 +188,10 @@ export class TrainSystem {
     }
   }
 
+  public hasActiveStart(): boolean {
+    return this.hasStartPos;
+  }
+
   public isPaused(): boolean {
     return this.paused;
   }
@@ -572,6 +576,7 @@ export class TrainSystem {
   private relocateToNearestOrHide(tracks: TrackNetwork): boolean {
     const all = Array.from(tracks.getAllNodes());
     if (all.length === 0) {
+      this.hasStartPos = false;
       this.hideAndReset();
       return false;
     }

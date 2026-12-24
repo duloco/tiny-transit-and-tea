@@ -619,6 +619,14 @@ function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
 }
 
 function refreshProgressAndSave(shouldSave = true): void {
+  if (shouldSave && diorama.trySpawnTrainOnCompletedLoop()) {
+    if (diorama.getTrainStyle() === 'shinkansen') {
+      audio.playShinkansenChime();
+    } else {
+      audio.playChooChoo();
+    }
+    showToast('Circuito completo! O trenzinho partiu!');
+  }
   const stats = {
     ...diorama.getWorldStats(atmosphere.getPreset() === 'twilight'),
     shinkansenActive: diorama.getTrainStyle() === 'shinkansen',

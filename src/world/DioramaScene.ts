@@ -3756,6 +3756,17 @@ export class DioramaScene {
     return this.train.moveToNode(this.tracks, node);
   }
 
+  public trySpawnTrainOnCompletedLoop(): boolean {
+    if (this.train.hasActiveStart()) return false;
+    const loopNode = this.tracks.findLoopStartNode(4);
+    if (!loopNode) return false;
+    const spawned = this.train.moveToNode(this.tracks, loopNode);
+    if (spawned) {
+      this.train.triggerWhistleSteam();
+    }
+    return spawned;
+  }
+
   public rotatePlacement(): number {
     this.placementRotStep = (this.placementRotStep + 1) % 4;
     return this.placementRotStep;
