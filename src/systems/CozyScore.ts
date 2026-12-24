@@ -3,13 +3,17 @@ export interface WorldStats {
   bridges: number;
   roads: number;
   roadBridges: number;
+  streams: number;
   trees: number;
   lanterns: number;
   cottages: number;
   lavender: number;
   footbridges: number;
+  windmills: number;
+  waterwheels: number;
   details: number;
   desertFlora: number;
+  desertStructures: number;
   oasis: number;
   carsActive: boolean;
   stations: {
@@ -29,7 +33,7 @@ export interface PostcardDef {
   sender: string;
   message: string;
   hint: string;
-  check: (stats: WorldStats, score: number) => boolean;
+  check: (stats: WorldStats) => boolean;
 }
 
 export const POSTCARDS: PostcardDef[] = [
@@ -78,8 +82,8 @@ export const POSTCARDS: PostcardDef[] = [
     title: 'Rota Cênica Completa',
     sender: 'Clube Ferroviário',
     message: 'Este vale virou a maquete ferroviária mais aconchegante da região!',
-    hint: 'Alcance 60 pontos de Encanto do Vale.',
-    check: (_s, score) => score >= 60,
+    hint: 'Construa pelo menos 16 trilhos, 8 árvores, 2 construções e 2 lanternas no vale.',
+    check: (s) => s.tracks >= 16 && s.trees >= 8 && s.cottages + s.desertStructures >= 2 && s.lanterns >= 2,
   },
   {
     id: 'shinkansen_legend',
@@ -121,15 +125,34 @@ export const POSTCARDS: PostcardDef[] = [
     hint: 'Plante um Oásis e pelo menos 2 Cactos ou Arbustos Secos.',
     check: (s) => s.oasis >= 1 && s.desertFlora >= 2,
   },
+  {
+    id: 'stream_serenity',
+    title: 'Canto das Águas',
+    sender: 'Pescador Tomás',
+    message: 'O novo riacho deu uma paz sem igual às margens do vale.',
+    hint: 'Pinte pelo menos 3 tiles de Riacho ou Lagoa.',
+    check: (s) => s.streams >= 3,
+  },
+  {
+    id: 'kinetic_charm',
+    title: 'Vento e Água em Movimento',
+    sender: 'Moleiro Heitor',
+    message: 'As pás do moinho e a roda d’água girando juntas deram alma própria ao diorama!',
+    hint: 'Coloque 1 Moinho de Vento e 1 Roda d’Água no vale.',
+    check: (s) => s.windmills >= 1 && s.waterwheels >= 1,
+  },
+  {
+    id: 'desert_village',
+    title: 'Vila das Dunas',
+    sender: 'Comerciante Yara',
+    message: 'O cheiro de especiarias e a sombra fresca do adobe deixaram o deserto ainda mais acolhedor.',
+    hint: 'Construa pelo menos 2 estruturas do tema Deserto.',
+    check: (s) => s.desertStructures >= 2,
+  },
 ];
 
 export class CozyScore {
   private unlocked = new Set<string>();
-  private score = 0;
-
-  public getScore(): number {
-    return this.score;
-  }
 
   public getUnlockedIds(): string[] {
     return Array.from(this.unlocked);
@@ -140,28 +163,9 @@ export class CozyScore {
   }
 
   public evaluate(stats: WorldStats): PostcardDef[] {
-    this.score =
-      stats.tracks * 1 +
-      stats.bridges * 3 +
-      stats.roads * 1 +
-      stats.roadBridges * 2 +
-      stats.trees * 2 +
-      stats.lanterns * 3 +
-      stats.cottages * 5 +
-      stats.lavender * 3 +
-      stats.footbridges * 4 +
-      stats.desertFlora * 2 +
-      stats.oasis * 8 +
-      stats.details * 1 +
-      (stats.stations.tea_house ? 8 : 0) +
-      (stats.stations.bakery ? 8 : 0) +
-      (stats.stations.greenhouse ? 8 : 0) +
-      (stats.stations.observatory ? 8 : 0) +
-      (stats.stations.train_station ? 12 : 0);
-
     const newlyUnlocked: PostcardDef[] = [];
     for (const card of POSTCARDS) {
-      if (!this.unlocked.has(card.id) && card.check(stats, this.score)) {
+      if (!this.unlocked.has(card.id) && card.check(stats)) {
         this.unlocked.add(card.id);
         newlyUnlocked.push(card);
       }

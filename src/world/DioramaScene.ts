@@ -21,6 +21,8 @@ import {
   type DetailVariant,
 } from './DetailAssets';
 import {
+  createBankCactusMesh,
+  createBankDryScrubMesh,
   createBankPalmMesh,
   createDesertFloraMesh,
   getDesertFloraVariantCount,
@@ -246,6 +248,9 @@ export class DioramaScene {
   private readonly hoverIndicator: THREE.Mesh;
   private readonly rampPreviewMesh: THREE.Mesh;
   private readonly structurePreviewGroup = new THREE.Group();
+  private readonly normalPreviewGroup = new THREE.Group();
+  private readonly bankPreviewGroup = new THREE.Group();
+  private bankPreviewKey: string | null = null;
   private structurePreviewKind: PropType | null = null;
   private desertVariantStep: Record<DesertFloraVariant, number> = {
     oasis: 0,
@@ -279,8 +284,10 @@ export class DioramaScene {
   private tunnelFpvCutout = false;
   private xrayLevel = 1; // 1 = Nível 0 (0.36), 2 = Nível +1 (0.92), 3 = Nível +2 (1.48)
   private buildLevelLock: number | null = null; // null = Auto surface raycast
-  private rampPreviewEnabled = false;
+  private rampPreviewMode: 'terrain' | 'bridge' | 'road' | null = null;
   private rampRotStep = 0;
+  private readonly bridgeRampPreviewGroup = new THREE.Group();
+  private readonly roadRampPreviewGroup = new THREE.Group();
   private lampRotStep = 0;
   private lastHoveredTile: TileData | null = null;
   private lastHoveredPoint: THREE.Vector3 | null = null;
@@ -450,6 +457,97 @@ export class DioramaScene {
     this.rampPreviewMesh.visible = false;
     this.root.add(this.rampPreviewMesh);
 
+    // Translucent sloped track/viaduct ramp preview (local -Z rises by LEVEL_STEP over 1 tile)
+    const slopeAngle = Math.atan2(LEVEL_STEP, TILE_SIZE);
+    const slopeLen = Math.hypot(TILE_SIZE, LEVEL_STEP);
+    const rDeckMat = new THREE.MeshStandardMaterial({
+      color: 0xd9d2c4,
+      transparent: true,
+      opacity: 0.5,
+      roughness: 0.9,
+      depthWrite: false,
+    });
+    const rWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x8f6b47,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.85,
+      depthWrite: false,
+    });
+    const rRailMat = new THREE.MeshStandardMaterial({
+      color: 0x625a54,
+      transparent: true,
+      opacity: 0.65,
+      roughness: 0.55,
+      depthWrite: false,
+    });
+    const brSlope = new THREE.Group();
+    brSlope.rotation.x = slopeAngle;
+    const brDeck = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, slopeLen), rDeckMat);
+    brDeck.position.set(0, -0.04, 0);
+    brSlope.add(brDeck);
+    for (let i = -2; i <= 2; i++) {
+      const sl = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.032, 0.09), rWoodMat);
+      sl.position.set(0, 0.016, i * (slopeLen / 5));
+      brSlope.add(sl);
+    }
+    for (const sx of [-0.15, 0.15]) {
+      const rl = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.036, slopeLen), rRailMat);
+      rl.position.set(sx, 0.042, 0);
+      brSlope.add(rl);
+    }
+    for (const sx of [-0.43, 0.43]) {
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.032, slopeLen), rWoodMat);
+      topRail.position.set(sx, 0.17, 0);
+      brSlope.add(topRail);
+      for (const fz of [-slopeLen * 0.42, 0, slopeLen * 0.42]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.19, 0.042), rWoodMat);
+        post.position.set(sx, 0.095, fz);
+        brSlope.add(post);
+      }
+    }
+    this.bridgeRampPreviewGroup.add(brSlope);
+    this.bridgeRampPreviewGroup.visible = false;
+    this.root.add(this.bridgeRampPreviewGroup);
+
+    // Translucent sloped vintage asphalt ramp preview (local -Z rises by LEVEL_STEP over 1 tile)
+    const rAsphaltMat = new THREE.MeshStandardMaterial({
+      color: 0x76787d,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.88,
+      depthWrite: false,
+    });
+    const rDashMat = new THREE.MeshStandardMaterial({
+      color: 0xd8d1c2,
+      transparent: true,
+      opacity: 0.65,
+      roughness: 0.85,
+      depthWrite: false,
+    });
+    const rrSlope = new THREE.Group();
+    rrSlope.rotation.x = slopeAngle;
+    const rrBase = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.08, slopeLen), rDeckMat);
+    rrBase.position.set(0, -0.04, 0);
+    rrSlope.add(rrBase);
+    const rrStrip = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.018, slopeLen), rAsphaltMat);
+    rrStrip.position.set(0, 0.009, 0);
+    rrSlope.add(rrStrip);
+    for (const dz of [-slopeLen * 0.24, slopeLen * 0.24]) {
+      const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.028, 0.14), rDashMat);
+      dash.rotation.x = -Math.PI / 2;
+      dash.position.set(0, 0.02, dz);
+      rrSlope.add(dash);
+    }
+    for (const sx of [-1, 1]) {
+      const parapet = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.11, slopeLen), rDeckMat);
+      parapet.position.set(sx * 0.275, 0.055, 0);
+      rrSlope.add(parapet);
+    }
+    this.roadRampPreviewGroup.add(rrSlope);
+    this.roadRampPreviewGroup.visible = false;
+    this.root.add(this.roadRampPreviewGroup);
+
     this.tunnelGridHelper = new THREE.GridHelper(this.gridSize, this.gridSize, 0xfff4d6, 0xfff4d6);
     this.tunnelGridHelper.position.y = 0.365;
     const gridMats = Array.isArray(this.tunnelGridHelper.material)
@@ -498,6 +596,8 @@ export class DioramaScene {
     this.levelLockCornerLines.visible = false;
     this.root.add(this.levelLockCornerLines);
 
+    this.structurePreviewGroup.add(this.normalPreviewGroup, this.bankPreviewGroup);
+    this.bankPreviewGroup.visible = false;
     this.structurePreviewGroup.visible = false;
     this.root.add(this.structurePreviewGroup);
 
@@ -824,6 +924,41 @@ export class DioramaScene {
     return this.tracks.hasNode(tile.gx, tile.gz, this.getSurfaceLevel(tile));
   }
 
+  public getTrackLevelsAt(gx: number, gz: number): number[] {
+    return this.tracks.getNodesAt(gx, gz).map((n) => n.level);
+  }
+
+  public getRoadLevelsAt(gx: number, gz: number): number[] {
+    return this.roads.getNodesAt(gx, gz).map((n) => n.level);
+  }
+
+  public removeStrokeNode(
+    tile: TileData,
+    kind: 'track' | 'road',
+    level: number,
+  ): boolean {
+    if (kind === 'track') {
+      const removed = this.tracks.removeNode(tile.gx, tile.gz, level, false);
+      if (!removed) return false;
+      this.elevatedBridgeRamps.delete(`${tile.gx},${tile.gz},${level}`);
+      if (tile.rampDir && !tile.manualRamp && level === this.getSurfaceLevel(tile)) {
+        this.applyTileRamp(tile, null, tile.elevation);
+      }
+      this.syncRampsAndTracks();
+      this.syncRoads();
+      this.refreshWaterTileCoords();
+      return true;
+    }
+    const removed = this.roads.removeNode(tile.gx, tile.gz, level);
+    if (!removed) return false;
+    if (tile.hasStream) this.streams.rebuild(this.tiles, this.gridSize);
+    this.syncRoads();
+    if (this.tracks.getNodesAt(tile.gx, tile.gz).some((n) => n.level >= level)) {
+      this.syncRampsAndTracks();
+    }
+    return true;
+  }
+
   public isTunnel(gx: number, gz: number): boolean {
     return this.tracks.isTunnel(gx, gz);
   }
@@ -845,6 +980,8 @@ export class DioramaScene {
       this.levelLockFloorRing.visible = false;
       this.levelLockCornerLines.visible = false;
       this.rampPreviewMesh.visible = false;
+      this.bridgeRampPreviewGroup.visible = false;
+      this.roadRampPreviewGroup.visible = false;
       this.structurePreviewGroup.visible = false;
       this.bridgePreviewMesh.visible = false;
       this.trackPreviewGroup.visible = false;
@@ -1155,6 +1292,29 @@ export class DioramaScene {
     this.tunnelPreviewGroup.visible = true;
   }
 
+  private clearPreviewGroup(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
+      });
+    }
+  }
+
+  private makePreviewTranslucent(objRoot: THREE.Object3D): void {
+    objRoot.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = (obj.material as THREE.Material).clone();
+        mat.transparent = true;
+        mat.opacity = 0.55;
+        mat.depthWrite = false;
+        obj.material = mat;
+        obj.castShadow = false;
+      }
+    });
+  }
+
   public setStructurePreviewKind(kind: PropType | null): void {
     if (this.structurePreviewKind === kind) {
       this.updateStructurePreview(this.lastHoveredTile);
@@ -1163,57 +1323,43 @@ export class DioramaScene {
     this.structurePreviewKind = kind;
     this.previewCherryTree = null;
     this.previewPineTree = null;
-    while (this.structurePreviewGroup.children.length > 0) {
-      const child = this.structurePreviewGroup.children[0];
-      this.structurePreviewGroup.remove(child);
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
-      });
-    }
-    const makeTranslucent = (objRoot: THREE.Object3D): void => {
-      objRoot.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          const mat = (obj.material as THREE.Material).clone();
-          mat.transparent = true;
-          mat.opacity = 0.55;
-          mat.depthWrite = false;
-          obj.material = mat;
-          obj.castShadow = false;
-        }
-      });
-    };
+    this.bankPreviewKey = null;
+    this.clearPreviewGroup(this.normalPreviewGroup);
+    this.clearPreviewGroup(this.bankPreviewGroup);
+    this.normalPreviewGroup.visible = true;
+    this.bankPreviewGroup.visible = false;
     if (kind === 'tree') {
       const cherry = createTreeVariantMesh('blossom');
       const pine = createTreeVariantMesh('pine');
-      makeTranslucent(cherry);
-      makeTranslucent(pine);
+      this.makePreviewTranslucent(cherry);
+      this.makePreviewTranslucent(pine);
       this.previewCherryTree = cherry;
       this.previewPineTree = pine;
-      this.structurePreviewGroup.add(cherry, pine);
+      this.normalPreviewGroup.add(cherry, pine);
     } else if (kind && isTreePropType(kind)) {
       const tree = createTreeVariantMesh(resolveTreeVariant(kind, 0, 0));
-      makeTranslucent(tree);
-      this.structurePreviewGroup.add(tree);
+      this.makePreviewTranslucent(tree);
+      this.normalPreviewGroup.add(tree);
     } else if (kind && isDesertFloraPropType(kind)) {
       const flora = createDesertFloraMesh(kind, this.desertVariantStep[kind]);
-      makeTranslucent(flora);
-      this.structurePreviewGroup.add(flora);
+      this.makePreviewTranslucent(flora);
+      this.normalPreviewGroup.add(flora);
     } else if (kind && isAnimatedPropType(kind)) {
       const { group } = createAnimatedPropMesh(kind);
-      makeTranslucent(group);
-      this.structurePreviewGroup.add(group);
+      this.makePreviewTranslucent(group);
+      this.normalPreviewGroup.add(group);
     } else if (kind && isLampPropType(kind)) {
       const { group } = createLampVariantMesh(resolveLampVariant(kind));
-      makeTranslucent(group);
-      this.structurePreviewGroup.add(group);
+      this.makePreviewTranslucent(group);
+      this.normalPreviewGroup.add(group);
     } else if (kind && isDetailPropType(kind)) {
       const group = createDetailVariantMesh(kind, this.detailVariantStep[kind] ?? 0);
-      makeTranslucent(group);
-      this.structurePreviewGroup.add(group);
+      this.makePreviewTranslucent(group);
+      this.normalPreviewGroup.add(group);
     } else if (kind) {
       const { group } = createStationMesh(kind);
-      makeTranslucent(group);
-      this.structurePreviewGroup.add(group);
+      this.makePreviewTranslucent(group);
+      this.normalPreviewGroup.add(group);
     }
     this.updateStructurePreview(this.lastHoveredTile);
   }
@@ -1224,48 +1370,18 @@ export class DioramaScene {
   }
 
   private rebuildDesertPreview(kind: DesertFloraVariant): void {
-    while (this.structurePreviewGroup.children.length > 0) {
-      const child = this.structurePreviewGroup.children[0];
-      this.structurePreviewGroup.remove(child);
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
-      });
-    }
+    this.clearPreviewGroup(this.normalPreviewGroup);
     const flora = createDesertFloraMesh(kind, this.desertVariantStep[kind]);
-    flora.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        const mat = (obj.material as THREE.Material).clone();
-        mat.transparent = true;
-        mat.opacity = 0.55;
-        mat.depthWrite = false;
-        obj.material = mat;
-        obj.castShadow = false;
-      }
-    });
-    this.structurePreviewGroup.add(flora);
+    this.makePreviewTranslucent(flora);
+    this.normalPreviewGroup.add(flora);
     this.updateStructurePreview(this.lastHoveredTile);
   }
 
   private rebuildDetailPreview(kind: DetailVariant): void {
-    while (this.structurePreviewGroup.children.length > 0) {
-      const child = this.structurePreviewGroup.children[0];
-      this.structurePreviewGroup.remove(child);
-      child.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
-      });
-    }
+    this.clearPreviewGroup(this.normalPreviewGroup);
     const group = createDetailVariantMesh(kind, this.detailVariantStep[kind] ?? 0);
-    group.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) {
-        const mat = (obj.material as THREE.Material).clone();
-        mat.transparent = true;
-        mat.opacity = 0.55;
-        mat.depthWrite = false;
-        obj.material = mat;
-        obj.castShadow = false;
-      }
-    });
-    this.structurePreviewGroup.add(group);
+    this.makePreviewTranslucent(group);
+    this.normalPreviewGroup.add(group);
     this.updateStructurePreview(this.lastHoveredTile);
   }
 
@@ -1343,7 +1459,7 @@ export class DioramaScene {
   }
 
   private isBankPropType(type: PropType): boolean {
-    return isSubTilePropType(type) || isTreePropType(type) || type === 'oasis';
+    return isSubTilePropType(type) || isTreePropType(type) || isDesertFloraPropType(type);
   }
 
   private hasLampAtOffset(tile: TileData, ox: number, oz: number): boolean {
@@ -1496,12 +1612,16 @@ export class DioramaScene {
     const isWaterwheel = this.structurePreviewKind === 'waterwheel';
     const isSubTilePreview = isSubTilePropType(this.structurePreviewKind);
     const isTreePreview = isTreePropType(this.structurePreviewKind);
+    const isBankDesertPreview =
+      isDesertFloraPropType(this.structurePreviewKind) &&
+      Boolean(tile.hasStream) &&
+      tile.kind !== 'water';
     const isBankOasisPreview =
-      this.structurePreviewKind === 'oasis' && Boolean(tile.hasStream) && tile.kind !== 'water';
+      this.structurePreviewKind === 'oasis' && isBankDesertPreview;
     const isBankEligible =
       Boolean(tile.hasStream) &&
       tile.kind !== 'water' &&
-      (isSubTilePreview || isTreePreview || isBankOasisPreview);
+      (isSubTilePreview || isTreePreview || isBankDesertPreview);
     const world = this.gridToWorld(tile.gx, tile.gz);
     const clickLocalX = this.lastHoveredPoint ? this.lastHoveredPoint.x - world.x : undefined;
     const clickLocalZ = this.lastHoveredPoint ? this.lastHoveredPoint.z - world.z : undefined;
@@ -1556,10 +1676,68 @@ export class DioramaScene {
           (isTwoTilePropType(this.structurePreviewKind) && !isBankOasisPreview && !this.canOccupyPartner(tile, rotY)) ||
           ((isSubTilePreview || isBankEligible) && this.hasLampAtOffset(tile, snap.ox, snap.oz));
 
-    if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
-      const isCherry = (tile.gx + tile.gz) % 3 === 0;
-      this.previewCherryTree.visible = isCherry;
-      this.previewPineTree.visible = !isCherry;
+    const useCompactBankMesh =
+      Boolean(bankAnchor) && (isTreePreview || isBankDesertPreview);
+    if (useCompactBankMesh && bankAnchor) {
+      let key: string;
+      let bankScale: number;
+      if (isBankOasisPreview) {
+        const seed = tile.gx * 5 + tile.gz * 11;
+        key = `oasis_${bankAnchor.isWide ? 'pair' : 'single'}_${Math.abs(seed) % 3}`;
+        bankScale = bankAnchor.isWide ? 0.94 : 0.8;
+        if (this.bankPreviewKey !== key) {
+          this.clearPreviewGroup(this.bankPreviewGroup);
+          const mesh = createBankPalmMesh(bankAnchor.isWide, seed);
+          this.makePreviewTranslucent(mesh);
+          this.bankPreviewGroup.add(mesh);
+          this.bankPreviewKey = key;
+        }
+      } else if (this.structurePreviewKind === 'cactus') {
+        const seed = tile.gx * 7 + tile.gz * 13;
+        key = `cactus_${Math.abs(seed) % 3}`;
+        bankScale = bankAnchor.isWide ? 0.88 : 0.76;
+        if (this.bankPreviewKey !== key) {
+          this.clearPreviewGroup(this.bankPreviewGroup);
+          const mesh = createBankCactusMesh(seed);
+          this.makePreviewTranslucent(mesh);
+          this.bankPreviewGroup.add(mesh);
+          this.bankPreviewKey = key;
+        }
+      } else if (this.structurePreviewKind === 'dry_scrub') {
+        const seed = tile.gx * 7 + tile.gz * 13;
+        key = `dry_scrub_${Math.abs(seed) % 3}`;
+        bankScale = bankAnchor.isWide ? 0.9 : 0.76;
+        if (this.bankPreviewKey !== key) {
+          this.clearPreviewGroup(this.bankPreviewGroup);
+          const mesh = createBankDryScrubMesh(seed);
+          this.makePreviewTranslucent(mesh);
+          this.bankPreviewGroup.add(mesh);
+          this.bankPreviewKey = key;
+        }
+      } else {
+        const variant = resolveTreeVariant(this.structurePreviewKind as TreePropType, tile.gx, tile.gz);
+        const seed = tile.gx * 7 + tile.gz * 13;
+        key = `tree_${variant}_${Math.abs(seed) % 3}`;
+        bankScale = bankAnchor.isWide ? 0.78 : 0.66;
+        if (this.bankPreviewKey !== key) {
+          this.clearPreviewGroup(this.bankPreviewGroup);
+          const mesh = createSingleBankTreeMesh(variant, seed);
+          this.makePreviewTranslucent(mesh);
+          this.bankPreviewGroup.add(mesh);
+          this.bankPreviewKey = key;
+        }
+      }
+      this.normalPreviewGroup.visible = false;
+      this.bankPreviewGroup.visible = true;
+      this.bankPreviewGroup.scale.setScalar(bankScale);
+    } else {
+      this.normalPreviewGroup.visible = true;
+      this.bankPreviewGroup.visible = false;
+      if (this.structurePreviewKind === 'tree' && this.previewCherryTree && this.previewPineTree) {
+        const isCherry = (tile.gx + tile.gz) % 3 === 0;
+        this.previewCherryTree.visible = isCherry;
+        this.previewPineTree.visible = !isCherry;
+      }
     }
     this.setPreviewInvalidTint(isInvalid);
     const previewY = isFootbridge
@@ -1578,8 +1756,8 @@ export class DioramaScene {
     this.structurePreviewGroup.visible = true;
   }
 
-  public setRampPreviewEnabled(enabled: boolean): void {
-    this.rampPreviewEnabled = enabled;
+  public setRampPreviewMode(mode: 'terrain' | 'bridge' | 'road' | null): void {
+    this.rampPreviewMode = mode;
     this.updateRampPreview(this.lastHoveredTile);
   }
 
@@ -1631,20 +1809,68 @@ export class DioramaScene {
   }
 
   private updateRampPreview(tile: TileData | null): void {
-    const surfaceLvl = tile ? this.getSurfaceLevel(tile) : 0;
-    if (
-      !this.rampPreviewEnabled ||
-      !tile ||
-      surfaceLvl < 1 ||
-      surfaceLvl >= 6 ||
-      tile.prop
-    ) {
-      this.rampPreviewMesh.visible = false;
+    this.rampPreviewMesh.visible = false;
+    this.bridgeRampPreviewGroup.visible = false;
+    this.roadRampPreviewGroup.visible = false;
+
+    if (!this.rampPreviewMode || !tile) return;
+
+    const surfaceLvl = this.getSurfaceLevel(tile);
+    const dir = this.getCurrentRampDir();
+    const world = this.gridToWorld(tile.gx, tile.gz);
+    const rotY = Math.atan2(-dir[0], -dir[1]);
+
+    if (this.rampPreviewMode === 'road') {
+      if (tile.kind === 'summit') return;
+      const targetLvl =
+        this.buildLevelLock !== null ? Math.max(surfaceLvl, this.buildLevelLock) : surfaceLvl;
+      if (targetLvl >= 6) return;
+      const lowY =
+        targetLvl === 1 && tile.kind === 'water'
+          ? 0.36
+          : 0.36 + (targetLvl - 1) * LEVEL_STEP;
+      this.roadRampPreviewGroup.position.set(world.x, lowY + LEVEL_STEP / 2 + 0.008, world.z);
+      this.roadRampPreviewGroup.rotation.y = rotY;
+      this.roadRampPreviewGroup.visible = true;
+      return;
+    }
+
+    if (this.rampPreviewMode === 'bridge') {
+      if (surfaceLvl < 1 || surfaceLvl >= 6 || tile.prop) return;
+      let targetLvl =
+        this.buildLevelLock !== null && this.buildLevelLock >= surfaceLvl && this.buildLevelLock < 6
+          ? this.buildLevelLock
+          : this.tunnelXRayEnabled && this.xrayLevel >= surfaceLvl && this.xrayLevel < 6
+            ? this.xrayLevel
+            : tile.kind === 'water'
+              ? 1
+              : this.tracks.hasNode(tile.gx, tile.gz, surfaceLvl)
+                ? surfaceLvl + 1
+                : surfaceLvl;
+      if (targetLvl >= 6) return;
+      const existing = this.tracks.getNodeAt(tile.gx, tile.gz, targetLvl);
+      if (existing && (!existing.isWater || existing.isTunnel)) {
+        if (targetLvl + 1 >= 6 || this.tracks.hasNode(tile.gx, tile.gz, targetLvl + 1)) {
+          return;
+        }
+        targetLvl += 1;
+      }
+      const lowY =
+        targetLvl === 1 && tile.kind === 'water'
+          ? 0.36
+          : 0.36 + (targetLvl - 1) * LEVEL_STEP;
+      this.bridgeRampPreviewGroup.position.set(world.x, lowY + LEVEL_STEP / 2 + 0.025, world.z);
+      this.bridgeRampPreviewGroup.rotation.y = rotY;
+      this.bridgeRampPreviewGroup.visible = true;
+      return;
+    }
+
+    // Terrain ramp wedge preview
+    if (surfaceLvl < 1 || surfaceLvl >= 6 || tile.prop) {
       return;
     }
 
     const cornerMatch = this.findCornerRampMatch(tile);
-    const world = this.gridToWorld(tile.gx, tile.gz);
     this.rampPreviewMesh.geometry.dispose();
     if (cornerMatch) {
       this.rampPreviewMesh.geometry = this.createCornerRampGeometry(
@@ -1655,7 +1881,6 @@ export class DioramaScene {
         cornerMatch.dir[1],
       );
     } else {
-      const dir = this.getCurrentRampDir();
       const previewLvl =
         this.buildLevelLock !== null && this.buildLevelLock >= surfaceLvl && this.buildLevelLock < 6
           ? this.buildLevelLock
@@ -2321,11 +2546,13 @@ export class DioramaScene {
     return true;
   }
 
-  public placeRoadBridge(tile: TileData): boolean {
+  public placeRoadBridge(tile: TileData, explicitLevel?: number): boolean {
     if (tile.kind === 'summit') return false;
     const surfLvl = this.getSurfaceLevel(tile);
     let targetLvl: number;
-    if (this.buildLevelLock !== null) {
+    if (explicitLevel !== undefined) {
+      targetLvl = Math.min(6, Math.max(surfLvl, explicitLevel));
+    } else if (this.buildLevelLock !== null) {
       targetLvl = Math.max(surfLvl, this.buildLevelLock);
     } else if (tile.kind === 'water') {
       targetLvl = 1;
@@ -2674,6 +2901,55 @@ export class DioramaScene {
         spawnAge: initialAge,
         phase,
         variant: isPair ? 1 : 0,
+        offsetX: ox || undefined,
+        offsetZ: oz || undefined,
+      };
+      if (!tile.prop) {
+        tile.prop = entry;
+      } else {
+        if (!tile.extraLamps) tile.extraLamps = [];
+        tile.extraLamps.push(entry);
+      }
+    } else if ((type === 'cactus' || type === 'dry_scrub') && tile.hasStream) {
+      // On an existing pond/stream bank, place a compact single cactus or dry scrub on the dry edge
+      const clickLocalX = clickPoint ? clickPoint.x - world.x : undefined;
+      const clickLocalZ = clickPoint ? clickPoint.z - world.z : undefined;
+      const bankAnchor = explicitOffset
+        ? this.streams.getDryBankAnchor(tile.gx, tile.gz, explicitOffset.ox, explicitOffset.oz)
+        : this.streams.getDryBankAnchor(tile.gx, tile.gz, clickLocalX, clickLocalZ);
+      if (!bankAnchor) return false;
+      const ox = explicitOffset ? explicitOffset.ox : bankAnchor.ox;
+      const oz = explicitOffset ? explicitOffset.oz : bankAnchor.oz;
+      if (this.hasLampAtOffset(tile, ox, oz)) {
+        return false;
+      }
+      const seed = tile.gx * 7 + tile.gz * 13;
+      const mesh =
+        type === 'cactus' ? createBankCactusMesh(seed) : createBankDryScrubMesh(seed);
+      const bankScale =
+        type === 'cactus'
+          ? bankAnchor.isWide
+            ? 0.88
+            : 0.76
+          : bankAnchor.isWide
+            ? 0.9
+            : 0.76;
+      const rotY =
+        explicitRotY !== undefined
+          ? explicitRotY
+          : this.autoRotateTrees
+            ? Math.random() * Math.PI * 2
+            : this.placementRotStep * (Math.PI / 2);
+      mesh.position.set(world.x + ox, tile.topY, world.z + oz);
+      mesh.rotation.y = rotY;
+      mesh.scale.setScalar(animate ? 0.01 : bankScale);
+      mesh.userData.targetScale = bankScale;
+      this.root.add(mesh);
+      const entry: NonNullable<TileData['prop']> = {
+        type,
+        mesh,
+        spawnAge: initialAge,
+        phase,
         offsetX: ox || undefined,
         offsetZ: oz || undefined,
       };
@@ -3595,13 +3871,17 @@ export class DioramaScene {
       if (rNode.isWater) roadBridges++;
     }
 
+    let streams = 0;
     let trees = 0;
     let lanterns = 0;
     let cottages = 0;
     let lavender = 0;
     let footbridges = 0;
+    let windmills = 0;
+    let waterwheels = 0;
     let details = 0;
     let desertFlora = 0;
+    let desertStructures = 0;
     let oasis = 0;
     const stations = {
       tea_house: false,
@@ -3615,22 +3895,40 @@ export class DioramaScene {
       if (isTreePropType(t)) trees++;
       else if (t === 'oasis') oasis++;
       else if (t === 'cactus' || t === 'dry_scrub') desertFlora++;
-      else if (t === 'windmill' || t === 'waterwheel') footbridges++;
+      else if (t === 'windmill') windmills++;
+      else if (t === 'waterwheel') waterwheels++;
       else if (isLampPropType(t)) lanterns++;
       else if (t === 'lavender_field') lavender++;
       else if (t === 'footbridge') footbridges++;
       else if (isDetailPropType(t)) details++;
-      else if (t === 'cottage' || t === 'adobe_house') cottages++;
-      else if (t === 'tea_house' || t === 'oasis_tent') stations.tea_house = true;
-      else if (t === 'bakery' || t === 'spice_market') stations.bakery = true;
-      else if (t === 'greenhouse') stations.greenhouse = true;
-      else if (t === 'observatory' || t === 'wind_tower') stations.observatory = true;
-      else if (t === 'train_station' || t === 'sandstone_station') stations.train_station = true;
+      else if (t === 'cottage') cottages++;
+      else if (t === 'adobe_house') desertStructures++;
+      else if (t === 'tea_house') stations.tea_house = true;
+      else if (t === 'oasis_tent') {
+        stations.tea_house = true;
+        desertStructures++;
+      } else if (t === 'bakery') stations.bakery = true;
+      else if (t === 'spice_market') {
+        stations.bakery = true;
+        desertStructures++;
+      } else if (t === 'greenhouse') stations.greenhouse = true;
+      else if (t === 'observatory') stations.observatory = true;
+      else if (t === 'wind_tower') {
+        stations.observatory = true;
+        desertStructures++;
+      } else if (t === 'train_station') stations.train_station = true;
+      else if (t === 'sandstone_station') {
+        stations.train_station = true;
+        desertStructures++;
+      }
     };
 
     for (let x = 0; x < this.gridSize; x++) {
       for (let z = 0; z < this.gridSize; z++) {
         const tile = this.tiles[x][z];
+        if (tile.hasStream && tile.kind !== 'water') {
+          streams++;
+        }
         const p = tile.prop;
         if (p && !p.isPartner) {
           countEntry(p.type);
@@ -3648,13 +3946,17 @@ export class DioramaScene {
       bridges,
       roads,
       roadBridges,
+      streams,
       trees,
       lanterns,
       cottages,
       lavender,
       footbridges,
+      windmills,
+      waterwheels,
       details,
       desertFlora,
+      desertStructures,
       oasis,
       carsActive: this.cars.getActiveCarCount() > 0,
       stations,

@@ -508,6 +508,94 @@ export function createBankPalmMesh(pair: boolean, seed = 0): THREE.Group {
 }
 
 /**
+ * Compact single cactus (saguaro or prickly pear) for placing on a dry stream/lagoon bank.
+ */
+export function createBankCactusMesh(seed = 0): THREE.Group {
+  const sVar = Math.abs(seed) % 3;
+  const key = `bank_cactus_${sVar}`;
+  let parts = templateCache.get(key);
+  if (!parts) {
+    const opaque: THREE.BufferGeometry[] = [];
+    if (sVar === 0) {
+      addSaguaro(opaque, 0, 0, 0.78, 0.25);
+      addRock(opaque, 0.065, 0, -0.035, 0.032, C.pebble, 0.5, 0.62);
+    } else if (sVar === 1) {
+      addPricklyPear(opaque, 0, 0, 0.86, -0.35);
+      addRock(opaque, -0.065, 0, 0.035, 0.030, C.pebbleLight, 1.3, 0.6);
+    } else {
+      addSaguaro(opaque, 0, 0, 0.66, -0.6);
+      addDryGrassTuft(opaque, 0.055, 0, 0.04, 0.68, 0.9, C.scrubA);
+    }
+    const merged = mergeGeometries(opaque, false);
+    for (const g of opaque) g.dispose();
+    parts = [];
+    if (merged) {
+      merged.computeVertexNormals();
+      parts.push({
+        geometry: merged,
+        material: opaqueMat,
+        castShadow: true,
+        receiveShadow: true,
+      });
+    }
+    templateCache.set(key, parts);
+  }
+  const group = new THREE.Group();
+  for (const p of parts) {
+    const mesh = new THREE.Mesh(p.geometry, p.material);
+    mesh.castShadow = p.castShadow;
+    mesh.receiveShadow = p.receiveShadow;
+    mesh.userData.sharedGeo = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/**
+ * Compact single dry scrub bush or tumbleweed for placing on a dry stream/lagoon bank.
+ */
+export function createBankDryScrubMesh(seed = 0): THREE.Group {
+  const sVar = Math.abs(seed) % 3;
+  const key = `bank_dry_scrub_${sVar}`;
+  let parts = templateCache.get(key);
+  if (!parts) {
+    const opaque: THREE.BufferGeometry[] = [];
+    if (sVar === 0) {
+      addDryScrubBush(opaque, 0, 0, 0.72, 0.3);
+      addRock(opaque, 0.06, 0, 0.03, 0.028, C.pebble, 0.8, 0.6);
+    } else if (sVar === 1) {
+      addTumbleweed(opaque, 0, 0, 0.09, 0.6);
+      addDryGrassTuft(opaque, -0.055, 0, 0.03, 0.65, 1.4, C.scrubLight);
+    } else {
+      addDryScrubBush(opaque, -0.015, 0, 0.62, 1.4);
+      addDryGrassTuft(opaque, 0.05, 0, -0.025, 0.72, 0.5, C.scrubB);
+    }
+    const merged = mergeGeometries(opaque, false);
+    for (const g of opaque) g.dispose();
+    parts = [];
+    if (merged) {
+      merged.computeVertexNormals();
+      parts.push({
+        geometry: merged,
+        material: opaqueMat,
+        castShadow: true,
+        receiveShadow: true,
+      });
+    }
+    templateCache.set(key, parts);
+  }
+  const group = new THREE.Group();
+  for (const p of parts) {
+    const mesh = new THREE.Mesh(p.geometry, p.material);
+    mesh.castShadow = p.castShadow;
+    mesh.receiveShadow = p.receiveShadow;
+    mesh.userData.sharedGeo = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/**
  * 2x1 exclusive Oasis template (anchor at x=0, partner at x=+1, matching train_station).
  * 3 distinct layouts:
  * - 0: Classic kidney pool with twin left palms + right curving palm + young rear palm

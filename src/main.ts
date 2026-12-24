@@ -330,6 +330,8 @@ let hoveredPoint: THREE.Vector3 | null = null;
 let lastPaintedTile: ReturnType<DioramaScene['getTileFromObject']> = null;
 let bridgeDragLevel: number | null = null;
 let trackDragLevel: number | null = null;
+let roadBridgeDragLevel: number | null = null;
+let roadDragLevel: number | null = null;
 
 const statusHint = document.getElementById('status-hint');
 const postcardsBtn = document.getElementById('postcards-btn');
@@ -650,27 +652,30 @@ function paintTrackPath(
     }
     const stepTile = diorama.getTileAt(cx, cz);
     if (stepTile) {
+      const prevState = snapshotDragLevels();
+      const beforeLevels = new Set(diorama.getTrackLevelsAt(stepTile.gx, stepTile.gz));
+      let stepChanged = false;
       if (asTunnel) {
         if (diorama.placeTunnel(stepTile)) {
-          changed = true;
+          stepChanged = true;
         } else if (prevTile && diorama.openTunnelBetween(prevTile, stepTile)) {
-          changed = true;
+          stepChanged = true;
         }
       } else if (diorama.getBuildLevelLock() !== null) {
         // Explicit build level locked: place track/bridge strictly on that level (never drop underneath!)
         if (diorama.placeTrack(stepTile)) {
-          changed = true;
+          stepChanged = true;
         }
       } else {
         const stepLvl = diorama.getSurfaceLevel(stepTile);
         if (bridgeDragLevel !== null) {
           if (stepLvl === bridgeDragLevel) {
-            if (diorama.placeTrack(stepTile)) changed = true;
+            if (diorama.placeTrack(stepTile)) stepChanged = true;
             bridgeDragLevel = null;
-    trackDragLevel = null;
+            trackDragLevel = null;
           } else if (stepLvl < bridgeDragLevel) {
             if (diorama.placeBridgeFlat(stepTile, bridgeDragLevel) !== null) {
-              changed = true;
+              stepChanged = true;
             }
           }
         } else {
@@ -687,16 +692,18 @@ function paintTrackPath(
             diorama.placeBridgeFlat(stepTile, prevLvl) !== null
           ) {
             bridgeDragLevel = prevLvl;
-            changed = true;
+            stepChanged = true;
           } else if (prevTile && diorama.connectTrackRamp(prevTile, stepTile)) {
             trackDragLevel = stepLvl;
-            changed = true;
+            stepChanged = true;
           } else if (diorama.placeTrack(stepTile)) {
             trackDragLevel = stepLvl;
-            changed = true;
+            stepChanged = true;
           }
         }
       }
+      if (stepChanged) changed = true;
+      recordStrokeStep(stepTile, 'track', beforeLevels, prevState);
       prevTile = stepTile;
     }
   }
@@ -706,34 +713,80 @@ function paintTrackPath(
 function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
   if (activeTool === 'road' || activeTool === 'road_bridge') {
     const isBridgeTool = activeTool === 'road_bridge';
-    let changed = false;
-    if (lastPaintedTile && lastPaintedTile.gx === tile.gx && lastPaintedTile.gz === tile.gz) {
-      return; // Same tile during drag — never overwrite an auto-created ramp back to flat!
+    const lockedLvl = diorama.getBuildLevelLock();
+    if (!isBridgeTool && !lastPaintedTile) {
+      roadDragLevel = lockedLvl !== null ? lockedLvl : diorama.getSurfaceLevel(tile);
     }
-    if (lastPaintedTile && (lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz)) {
+    const activePlaneLvl =
+      lockedLvl !== null
+        ? lockedLvl
+        : !isBridgeTool && lastPaintedTile
+          ? roadBridgeDragLevel ?? (roadDragLevel !== null && roadDragLevel >= 2 ? roadDragLevel : null)
+          : null;
+    const targetTile =
+      activePlaneLvl !== null
+        ? diorama.getTileAtRayPlane(raycaster.ray, activePlaneLvl) ?? tile
+        : tile;
+    let changed = false;
+    if (lastPaintedTile && lastPaintedTile.gx === targetTile.gx && lastPaintedTile.gz === targetTile.gz) {
+      return; // Same tile during drag — never overwrite an auto-created ramp or bridge back to flat!
+    }
+    if (lastPaintedTile && (lastPaintedTile.gx !== targetTile.gx || lastPaintedTile.gz !== targetTile.gz)) {
       let cx = lastPaintedTile.gx;
       let cz = lastPaintedTile.gz;
       let prevStep: NonNullable<typeof hoveredTile> = lastPaintedTile;
-      while (cx !== tile.gx || cz !== tile.gz) {
-        const dx = tile.gx - cx;
-        const dz = tile.gz - cz;
+      while (cx !== targetTile.gx || cz !== targetTile.gz) {
+        const dx = targetTile.gx - cx;
+        const dz = targetTile.gz - cz;
         if (Math.abs(dx) >= Math.abs(dz)) cx += Math.sign(dx);
         else cz += Math.sign(dz);
         const stepTile = diorama.getTileAt(cx, cz);
         if (stepTile) {
-          const ok = isBridgeTool
-            ? diorama.placeRoadBridge(stepTile)
-            : diorama.placeRoad(stepTile, prevStep);
-          if (ok) changed = true;
+          const prevState = snapshotDragLevels();
+          const beforeLevels = new Set(diorama.getRoadLevelsAt(stepTile.gx, stepTile.gz));
+          if (isBridgeTool) {
+            if (diorama.placeRoadBridge(stepTile)) changed = true;
+          } else {
+            const stepLvl = diorama.getSurfaceLevel(stepTile);
+            if (roadBridgeDragLevel !== null) {
+              if (stepLvl === roadBridgeDragLevel) {
+                if (diorama.placeRoad(stepTile, prevStep)) changed = true;
+                roadBridgeDragLevel = null;
+                roadDragLevel = stepLvl;
+              } else if (stepLvl < roadBridgeDragLevel) {
+                if (diorama.placeRoadBridge(stepTile, roadBridgeDragLevel)) {
+                  changed = true;
+                }
+              }
+            } else {
+              const prevLvl =
+                roadDragLevel !== null ? roadDragLevel : diorama.getSurfaceLevel(prevStep);
+              if (
+                lockedLvl === null &&
+                prevLvl - stepLvl >= 2 &&
+                diorama.placeRoadBridge(stepTile, prevLvl)
+              ) {
+                roadBridgeDragLevel = prevLvl;
+                changed = true;
+              } else if (diorama.placeRoad(stepTile, prevStep)) {
+                roadDragLevel = stepLvl;
+                changed = true;
+              }
+            }
+          }
+          recordStrokeStep(stepTile, 'road', beforeLevels, prevState);
           prevStep = stepTile;
         }
       }
-      lastPaintedTile = tile;
-    } else if (isBridgeTool ? diorama.placeRoadBridge(tile) : diorama.placeRoad(tile)) {
-      changed = true;
-      lastPaintedTile = tile;
+      lastPaintedTile = targetTile;
     } else {
-      lastPaintedTile = tile;
+      const prevState = snapshotDragLevels();
+      const beforeLevels = new Set(diorama.getRoadLevelsAt(targetTile.gx, targetTile.gz));
+      if (isBridgeTool ? diorama.placeRoadBridge(targetTile) : diorama.placeRoad(targetTile)) {
+        changed = true;
+      }
+      recordStrokeStep(targetTile, 'road', beforeLevels, prevState);
+      lastPaintedTile = targetTile;
     }
     if (changed) {
       batchChanged = true;
@@ -758,9 +811,16 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
         // Starting a track click/drag: detect if ray hits an elevated viaduct deck first
         const elevHit = diorama.getElevatedTrackAtRay(raycaster.ray, hoveredPoint);
         if (elevHit) {
+          const prevState = snapshotDragLevels();
           trackDragLevel = elevHit.level;
           bridgeDragLevel = elevHit.level;
           lastPaintedTile = elevHit.tile;
+          recordStrokeStep(
+            elevHit.tile,
+            'track',
+            new Set(diorama.getTrackLevelsAt(elevHit.tile.gx, elevHit.tile.gz)),
+            prevState,
+          );
           return;
         }
         trackDragLevel = diorama.getSurfaceLevel(tile);
@@ -787,16 +847,20 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       } else if (!asTunnel) {
         lastPaintedTile = targetTile;
       }
-    } else if (
-      asTunnel
+    } else {
+      const prevState = snapshotDragLevels();
+      const beforeLevels = new Set(diorama.getTrackLevelsAt(targetTile.gx, targetTile.gz));
+      const ok = asTunnel
         ? diorama.placeTunnel(targetTile, true, hoveredPoint ?? undefined)
-        : diorama.placeTrack(targetTile)
-    ) {
-      batchChanged = true;
-      audio.playPlaceTrack();
-      lastPaintedTile = targetTile;
-    } else if (!asTunnel) {
-      lastPaintedTile = targetTile;
+        : diorama.placeTrack(targetTile);
+      if (ok) {
+        batchChanged = true;
+        audio.playPlaceTrack();
+      }
+      recordStrokeStep(targetTile, 'track', beforeLevels, prevState);
+      if (ok || !asTunnel) {
+        lastPaintedTile = targetTile;
+      }
     }
   } else if (activeTool === 'portal') {
     const res = diorama.setPortalAtTile(tile, activePortalLetter);
@@ -877,6 +941,8 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
       }
     }
     if (!lastPaintedTile || lastPaintedTile.gx !== tile.gx || lastPaintedTile.gz !== tile.gz) {
+      const prevState = snapshotDragLevels();
+      const beforeLevels = new Set(diorama.getTrackLevelsAt(tile.gx, tile.gz));
       const placedLvl =
         activeTool === 'bridge_overpass'
           ? diorama.placeBridgeOverpass(tile, bridgeDragLevel ?? undefined)
@@ -886,6 +952,7 @@ function applyActiveTool(tile: NonNullable<typeof hoveredTile>): void {
         batchChanged = true;
         audio.playPlaceTrack();
       }
+      recordStrokeStep(tile, 'track', beforeLevels, prevState);
       lastPaintedTile = tile;
     }
   } else if (activeTool === 'bridge_ramp') {
@@ -1016,7 +1083,110 @@ let pendingTouchTap: {
 } | null = null;
 let pendingTouchDragTimer: number | undefined;
 let pendingTouchDragTile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>> | null = null;
-const trackStrokeCreated: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>[] = [];
+interface DragLevelState {
+  bridgeDragLevel: number | null;
+  trackDragLevel: number | null;
+  roadBridgeDragLevel: number | null;
+  roadDragLevel: number | null;
+}
+interface StrokeStep {
+  tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>;
+  created: { kind: 'track' | 'road'; level: number }[];
+  prevState: DragLevelState;
+}
+const strokeSteps: StrokeStep[] = [];
+
+function snapshotDragLevels(): DragLevelState {
+  return {
+    bridgeDragLevel,
+    trackDragLevel,
+    roadBridgeDragLevel,
+    roadDragLevel,
+  };
+}
+
+function isStrokeBacktrackTool(tool: ToolMode): boolean {
+  return (
+    tool === 'track' ||
+    tool === 'tunnel' ||
+    tool === 'bridge_flat' ||
+    tool === 'bridge_overpass' ||
+    tool === 'road' ||
+    tool === 'road_bridge'
+  );
+}
+
+function recordStrokeStep(
+  tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>,
+  kind: 'track' | 'road',
+  beforeLevels: Set<number>,
+  prevState: DragLevelState,
+): void {
+  const afterLevels =
+    kind === 'track'
+      ? diorama.getTrackLevelsAt(tile.gx, tile.gz)
+      : diorama.getRoadLevelsAt(tile.gx, tile.gz);
+  const created = afterLevels
+    .filter((lvl) => !beforeLevels.has(lvl))
+    .map((level) => ({ kind, level }));
+  const top = strokeSteps[strokeSteps.length - 1];
+  if (top && top.tile.gx === tile.gx && top.tile.gz === tile.gz) {
+    for (const c of created) {
+      if (!top.created.some((e) => e.kind === c.kind && e.level === c.level)) {
+        top.created.push(c);
+      }
+    }
+    return;
+  }
+  strokeSteps.push({ tile, created, prevState });
+}
+
+function getActiveStrokePlaneLevel(): number | null {
+  const lockedLvl = diorama.getBuildLevelLock();
+  if (activeTool === 'track') {
+    if (lockedLvl !== null) return lockedLvl;
+    return bridgeDragLevel ?? (trackDragLevel !== null && trackDragLevel >= 2 ? trackDragLevel : null);
+  }
+  if (activeTool === 'road') {
+    if (lockedLvl !== null) return lockedLvl;
+    return roadBridgeDragLevel ?? (roadDragLevel !== null && roadDragLevel >= 2 ? roadDragLevel : null);
+  }
+  if (activeTool === 'bridge_flat' || activeTool === 'bridge_overpass') {
+    return bridgeDragLevel ?? lockedLvl;
+  }
+  if (activeTool === 'road_bridge') {
+    return lockedLvl;
+  }
+  return null;
+}
+
+function tryBacktrackStroke(
+  hovered: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>,
+): boolean {
+  if (!isStrokeBacktrackTool(activeTool) || strokeSteps.length < 2) return false;
+  const planeLvl = getActiveStrokePlaneLevel();
+  const targetTile =
+    planeLvl !== null
+      ? diorama.getTileAtRayPlane(raycaster.ray, planeLvl) ?? hovered
+      : hovered;
+  const prev = strokeSteps[strokeSteps.length - 2];
+  if (targetTile.gx !== prev.tile.gx || targetTile.gz !== prev.tile.gz) return false;
+  const tip = strokeSteps.pop();
+  if (!tip) return false;
+  let removedAny = false;
+  for (const item of tip.created) {
+    if (diorama.removeStrokeNode(tip.tile, item.kind, item.level)) {
+      removedAny = true;
+    }
+  }
+  bridgeDragLevel = tip.prevState.bridgeDragLevel;
+  trackDragLevel = tip.prevState.trackDragLevel;
+  roadBridgeDragLevel = tip.prevState.roadBridgeDragLevel;
+  roadDragLevel = tip.prevState.roadDragLevel;
+  lastPaintedTile = prev.tile;
+  if (removedAny) audio.playRemove();
+  return true;
+}
 
 function isSingleTapTool(tool: ToolMode): boolean {
   return (
@@ -1047,13 +1217,9 @@ function startPaintOnTile(tile: NonNullable<ReturnType<DioramaScene['getTileFrom
   isPainting = true;
   batchChanged = false;
   lastPaintedTile = null;
-  trackStrokeCreated.length = 0;
+  strokeSteps.length = 0;
   diorama.beginEditBatch();
-  const hadSurface = diorama.hasSurfaceTrack(tile);
   applyActiveTool(tile);
-  if (activeTool === 'track' && !hadSurface && diorama.hasSurfaceTrack(tile)) {
-    trackStrokeCreated.push(tile);
-  }
 }
 
 function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFromObject']>>): void {
@@ -1127,8 +1293,10 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
       batchChanged = false;
       lastPaintedTile = null;
       bridgeDragLevel = null;
-    trackDragLevel = null;
-      trackStrokeCreated.length = 0;
+      trackDragLevel = null;
+      roadBridgeDragLevel = null;
+      roadDragLevel = null;
+      strokeSteps.length = 0;
     }
     return;
   }
@@ -1217,28 +1385,11 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   }
   updateHoveredTile(e.clientX, e.clientY);
   if (isPainting && hoveredTile && activeTool !== 'inspect') {
-    // Safe backtrack undo for single track stroke (never touches pre-existing tracks)
-    if (activeTool === 'track' && trackStrokeCreated.length >= 2) {
-      const prev = trackStrokeCreated[trackStrokeCreated.length - 2];
-      if (hoveredTile.gx === prev.gx && hoveredTile.gz === prev.gz) {
-        const tip = trackStrokeCreated.pop();
-        if (tip && diorama.removeProp(tip)) {
-          audio.playRemove();
-          lastPaintedTile = prev;
-        }
-        return;
-      }
+    // Safe exact-layer backtrack undo during drag (never touches pre-existing pieces)
+    if (tryBacktrackStroke(hoveredTile)) {
+      return;
     }
-    const hadSurface = activeTool === 'track' && diorama.hasSurfaceTrack(hoveredTile);
     applyActiveTool(hoveredTile);
-    if (
-      activeTool === 'track' &&
-      !hadSurface &&
-      diorama.hasSurfaceTrack(hoveredTile) &&
-      trackStrokeCreated[trackStrokeCreated.length - 1] !== hoveredTile
-    ) {
-      trackStrokeCreated.push(hoveredTile);
-    }
   }
 });
 
@@ -1278,8 +1429,10 @@ window.addEventListener('pointerup', (e) => {
       batchChanged = false;
       lastPaintedTile = null;
       bridgeDragLevel = null;
-    trackDragLevel = null;
-      trackStrokeCreated.length = 0;
+      trackDragLevel = null;
+      roadBridgeDragLevel = null;
+      roadDragLevel = null;
+      strokeSteps.length = 0;
     }
   }
   clearPendingTouch();
@@ -1339,7 +1492,10 @@ window.addEventListener('pointerup', (e) => {
   batchChanged = false;
   lastPaintedTile = null;
   bridgeDragLevel = null;
-  trackStrokeCreated.length = 0;
+  trackDragLevel = null;
+  roadBridgeDragLevel = null;
+  roadDragLevel = null;
+  strokeSteps.length = 0;
 });
 
 renderer.domElement.addEventListener('click', (e) => {
@@ -1671,7 +1827,12 @@ function rotateCurrentPiece(): void {
   if (isRampTool(activeTool)) {
     diorama.rotateRamp(1);
     if (statusHint) {
-      const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
+      const label =
+        activeTool === 'bridge_ramp'
+          ? 'Rampa de Ponte'
+          : activeTool === 'road_ramp'
+            ? 'Rampa de Asfalto'
+            : 'Rampa';
       statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
     }
   } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
@@ -1713,7 +1874,15 @@ function setActiveTool(tool: ToolMode): void {
     xrayUserEnabled = false;
   }
   syncXRayState();
-  diorama.setRampPreviewEnabled(isRampTool(tool));
+  diorama.setRampPreviewMode(
+    tool === 'terrain_ramp'
+      ? 'terrain'
+      : tool === 'bridge_ramp'
+        ? 'bridge'
+        : tool === 'road_ramp'
+          ? 'road'
+          : null,
+  );
   diorama.setTrackPreviewEnabled(tool === 'track');
   diorama.setRoadPreviewMode(
     tool === 'road' ? 'flat' : tool === 'road_bridge' ? 'bridge' : null,
@@ -1785,7 +1954,12 @@ renderer.domElement.addEventListener(
       e.preventDefault();
       diorama.rotateRamp(e.deltaY > 0 ? 1 : -1);
       if (statusHint) {
-        const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
+        const label =
+        activeTool === 'bridge_ramp'
+          ? 'Rampa de Ponte'
+          : activeTool === 'road_ramp'
+            ? 'Rampa de Asfalto'
+            : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Shift+Scroll ou R: Girar`;
       }
     } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
@@ -1969,7 +2143,12 @@ window.addEventListener('keydown', (e) => {
     if (isRampTool(activeTool)) {
       diorama.rotateRamp(1);
       if (statusHint) {
-        const label = activeTool === 'bridge_ramp' ? 'Rampa de Ponte' : 'Rampa';
+        const label =
+        activeTool === 'bridge_ramp'
+          ? 'Rampa de Ponte'
+          : activeTool === 'road_ramp'
+            ? 'Rampa de Asfalto'
+            : 'Rampa';
         statusHint.textContent = `${label} (${diorama.getRampDirectionLabel()}) · Scroll ou R: Girar · Clique: Aplicar`;
       }
     } else if (isLampTool(activeTool) || isDetailTool(activeTool)) {
