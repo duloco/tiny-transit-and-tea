@@ -7,6 +7,8 @@ import {
   createMailCarriage,
   createMariaFumacaLocomotive,
   createTeaCarriage,
+  type RotatingAxle,
+  type SteamLocomotiveRig,
 } from './MariaFumacaModel';
 import { createShinkansenTrain } from './ShinkansenModel';
 
@@ -39,6 +41,14 @@ export class TrainSystem {
   private readonly shinkansenOffsets = [0, 0.62, 1.2, 1.78, 2.36, 2.94];
   private readonly steamPuffs: SteamPuff[] = [];
   private chimneyAnchor: THREE.Object3D;
+  private readonly steamRig: SteamLocomotiveRig;
+  private readonly carAxles: RotatingAxle[] = [];
+  private wheelDist = 0;
+  private bellSwingTime = 0;
+  private fireboxTime = 0;
+  private departureSteamTimer = 0;
+  private cylPuffCooldown = 0;
+  private readonly carPitchY: number[] = [];
   private readonly headlamp: THREE.PointLight;
   private readonly cinePos = new THREE.Vector3();
   private readonly cineForward = new THREE.Vector3(0, 0, 1);
@@ -86,8 +96,9 @@ export class TrainSystem {
   constructor(parent: THREE.Group) {
     parent.add(this.group);
 
-    const { group: loco, chimneyAnchor } = createMariaFumacaLocomotive();
+    const { group: loco, chimneyAnchor, rig } = createMariaFumacaLocomotive();
     this.chimneyAnchor = chimneyAnchor;
+    this.steamRig = rig;
     const tender = createCoalTender();
     const carriage = createTeaCarriage(0x8e3b3a, 0xf3ead8);
     const diningCar = createDiningCarriage();
@@ -96,6 +107,10 @@ export class TrainSystem {
     const { leadCar, midCars, rearCar } = createShinkansenTrain();
 
     this.steamCars.push(loco, tender, carriage, diningCar, flowerCar, mailCar);
+    for (const c of [tender, carriage, diningCar, flowerCar, mailCar]) {
+      const list = c.userData.wheelAxles as RotatingAxle[] | undefined;
+      if (list) this.carAxles.push(...list);
+    }
     this.shinkansenCars.push(leadCar, ...midCars, rearCar);
 
     for (let i = 0; i < this.shinkansenCars.length; i++) {
@@ -111,9 +126,9 @@ export class TrainSystem {
       this.group.add(slot);
     }
 
-    // Warm locomotive headlamp used inside tunnels during cinematic camera mode
-    this.headlamp = new THREE.PointLight(0xffdf9e, 0, 5.5, 1.5);
-    this.headlamp.position.set(0, 0.30, 0.48);
+    // Warm locomotive headlamp illuminating the rails ahead (Autumn/Twilight/tunnels, both modes)
+    this.headlamp = new THREE.PointLight(0xffdf9e, 0, 6.2, 1.5);
+    this.headlamp.position.set(0, 0.30, 0.68);
     this.cars[0].add(this.headlamp);
 
     const icoGeo = new THREE.IcosahedronGeometry(0.058, 0);
@@ -231,7 +246,7 @@ export class TrainSystem {
   }
 
   public setHeadlampEnabled(enabled: boolean): void {
-    this.headlamp.intensity = enabled ? 2.4 : 0;
+    this.headlamp.intensity = enabled ? 2.6 : 0;
   }
 
   public getCinematicState(): {
@@ -364,7 +379,12 @@ export class TrainSystem {
     let movedThisFrame = false;
 
     if (!this.paused && this.stationStopTimer > 0) {
+      const wasStopped = this.stationStopTimer > 0;
       this.stationStopTimer = Math.max(0, this.stationStopTimer - dt);
+      if (wasStopped && this.stationStopTimer === 0 && this.trainStyle === 'steam') {
+        this.departureSteamTimer = 1.4;
+        this.cylPuffCooldown = 0;
+      }
     }
 
     // Smooth rail inertia when braking or accelerating back to cruising speed
@@ -495,8 +515,10 @@ export class TrainSystem {
       const locoTan = curve.getTangentAt(u).normalize();
 
       this.cinePos.copy(locoPos);
-      this.cineForward.copy(locoTan);
-      this.placeCar(this.cars[0], locoPos, locoTan);
+      // Smooth vertical pitch transition (entering/exiting ramps) while keeping XZ locked to rails
+      const smoothedLocoTan = this.smoothCarPitch(0, locoTan, dt, true);
+      this.cineForward.copy(smoothedLocoTan);
+      this.placeCar(this.cars[0], locoPos, smoothedLocoTan);
 
       const offsets = this.trainStyle === 'shinkansen' ? this.shinkansenOffsets : this.steamOffsets;
       for (let i = 1; i < this.cars.length; i++) {
@@ -506,7 +528,8 @@ export class TrainSystem {
         }
         this.cars[i].visible = true;
         const sample = this.sampleTrail(this.totalDist - offsets[i]);
-        this.placeCar(this.cars[i], sample.pos, sample.forward);
+        const smoothedTan = this.smoothCarPitch(i, sample.forward, dt, false);
+        this.placeCar(this.cars[i], sample.pos, smoothedTan);
       }
 
       let nextIsTunnel = false;
@@ -523,7 +546,78 @@ export class TrainSystem {
     const underCover =
       (activeNode?.isTunnel ?? false) ||
       tracks.getNodeAt(this.curGx, this.curGz, this.curLevel + 1)?.isWater === true;
+    this.updateSteamMechanicalRig(dt, movedThisFrame);
     this.updateSteam(dt, movedThisFrame && !underCover, !this.paused && !underCover && this.stationStopTimer > 0);
+  }
+
+  private updateSteamMechanicalRig(dt: number, movedThisFrame: boolean): void {
+    if (this.trainStyle !== 'steam') return;
+    if (movedThisFrame) {
+      this.wheelDist += this.currentSpeed * dt;
+    }
+
+    const rig = this.steamRig;
+    const driveTheta = this.wheelDist / rig.driveRadius;
+
+    // Spin locomotive pilot & drive axles accurately without rail slip
+    for (const axle of rig.axles) {
+      axle.group.rotation.x = this.wheelDist / axle.radius;
+    }
+    // Spin tender & all carriage axles accurately
+    for (const axle of this.carAxles) {
+      axle.group.rotation.x = this.wheelDist / axle.radius;
+    }
+
+    // Exact orbital coupling rod + reciprocating piston/crosshead + main connecting rod
+    const pinY = rig.driveRadius - Math.cos(driveTheta) * rig.crankRadius;
+    const pinZ = -0.02 - Math.sin(driveTheta) * rig.crankRadius;
+    const crossZ = 0.155 - Math.sin(driveTheta) * rig.crankRadius;
+    const crossY = 0.085;
+
+    for (const rod of rig.couplingRods) {
+      rod.mesh.position.set(rod.side * 0.174, pinY, pinZ);
+    }
+    for (const ch of rig.crossheads) {
+      ch.mesh.position.set(ch.side * 0.162, crossY, crossZ);
+    }
+    for (const pr of rig.pistonRods) {
+      // Rear tip attaches to crosshead, front extends cleanly inside the steam cylinder
+      pr.mesh.position.set(pr.side * 0.16, crossY, crossZ + 0.055);
+    }
+    const backY = crossY - pinY;
+    const backZ = crossZ - pinZ;
+    const midY = (crossY + pinY) * 0.5;
+    const midZ = (crossZ + pinZ) * 0.5;
+    const rodLen = Math.hypot(backY, backZ);
+    const pitch = Math.atan2(-backY, backZ);
+    for (const mr of rig.mainRods) {
+      mr.mesh.position.set(mr.side * 0.178, midY, midZ);
+      mr.mesh.rotation.x = pitch;
+      mr.mesh.scale.z = rodLen;
+    }
+
+    // Subtle warm firebox ember pulse inside the cab
+    this.fireboxTime += dt;
+    rig.fireboxMat.emissiveIntensity =
+      1.15 + Math.sin(this.fireboxTime * 5.2) * 0.22 + Math.sin(this.fireboxTime * 11.7) * 0.08;
+
+    // Gentle side steam cylinder-cock wisps when departing a station
+    if (this.departureSteamTimer > 0) {
+      this.departureSteamTimer = Math.max(0, this.departureSteamTimer - dt);
+      this.cylPuffCooldown -= dt;
+      if (this.cylPuffCooldown <= 0 && !this.leadCarHidden) {
+        this.cylPuffCooldown = 0.16;
+        this.spawnCylinderPuffs();
+      }
+    }
+
+    // Gentle brass bell swing while whistling
+    if (this.whistleTimer > 0) {
+      this.bellSwingTime += dt * 11;
+      rig.bellPivot.rotation.z = Math.sin(this.bellSwingTime) * 0.42;
+    } else if (Math.abs(rig.bellPivot.rotation.z) > 0.002) {
+      rig.bellPivot.rotation.z = THREE.MathUtils.lerp(rig.bellPivot.rotation.z, 0, 1 - Math.exp(-8 * dt));
+    }
   }
 
   private stepBackToPreviousTrack(tracks: TrackNetwork): boolean {
@@ -626,6 +720,7 @@ export class TrainSystem {
 
     for (const car of this.cars) car.visible = true;
     this.initialized = true;
+    this.carPitchY.length = 0;
     this.placeCar(this.cars[0], pos, tan);
     const offsets = this.trainStyle === 'shinkansen' ? this.shinkansenOffsets : this.steamOffsets;
     for (let i = 1; i < this.cars.length; i++) {
@@ -715,6 +810,40 @@ export class TrainSystem {
       }
     }
     return last;
+  }
+
+  private smoothCarPitch(
+    carIdx: number,
+    forward: THREE.Vector3,
+    dt: number,
+    isLead: boolean,
+  ): THREE.Vector3 {
+    let targetY = forward.y;
+    if (isLead && this.trail.length > 2) {
+      // Average with slightly trailing bogie slope for natural weighted ramp entry/exit
+      const rear = this.sampleTrail(this.totalDist - 0.16);
+      targetY = forward.y * 0.6 + rear.forward.y * 0.4;
+    }
+    if (this.carPitchY[carIdx] === undefined || this.teleportedFlag) {
+      this.carPitchY[carIdx] = targetY;
+    } else {
+      const rate = Math.max(2.5, 6.2 * Math.max(0.5, this.speedMultiplier * 0.6));
+      this.carPitchY[carIdx] = THREE.MathUtils.lerp(
+        this.carPitchY[carIdx],
+        targetY,
+        1 - Math.exp(-rate * dt),
+      );
+    }
+    const out = forward.clone();
+    const hLen = Math.hypot(out.x, out.z);
+    const py = THREE.MathUtils.clamp(this.carPitchY[carIdx], -0.65, 0.65);
+    if (hLen > 1e-4) {
+      const scaleH = Math.sqrt(Math.max(0.01, 1 - py * py)) / hLen;
+      out.x *= scaleH;
+      out.z *= scaleH;
+    }
+    out.y = py;
+    return out.normalize();
   }
 
   private placeCar(car: THREE.Group, pos: THREE.Vector3, forward: THREE.Vector3): void {
@@ -848,5 +977,34 @@ export class TrainSystem {
       (Math.random() - 0.5) * 0.25,
       (Math.random() - 0.5) * 0.25,
     );
+  }
+
+  private spawnCylinderPuffs(): void {
+    const worldPos = new THREE.Vector3();
+    for (let i = 0; i < this.steamRig.cylinderAnchors.length; i++) {
+      const puff = this.steamPuffs.find((p) => !p.active);
+      if (!puff) return;
+      const side = i === 0 ? -1 : 1;
+      this.steamRig.cylinderAnchors[i].getWorldPosition(worldPos);
+      this.group.worldToLocal(worldPos);
+      puff.active = true;
+      puff.age = 0;
+      puff.maxAge = 0.55 + Math.random() * 0.2;
+      puff.scaleMult = 0.42;
+      puff.mesh.position.copy(worldPos);
+      puff.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      puff.mesh.scale.setScalar(0.3);
+      puff.mesh.visible = true;
+      puff.vel.set(
+        side * (0.08 + Math.random() * 0.06),
+        0.06 + Math.random() * 0.04,
+        (Math.random() - 0.5) * 0.05,
+      );
+      puff.rotVel.set(
+        (Math.random() - 0.5) * 0.6,
+        (Math.random() - 0.5) * 0.6,
+        (Math.random() - 0.5) * 0.6,
+      );
+    }
   }
 }

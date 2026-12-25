@@ -1,10 +1,57 @@
 :root {
   --bg-cream: rgba(252, 246, 235, 0.88);
+  --bg-card: #fcf6eb;
+  --bg-card-inner: #fffaf0;
+  --bg-card-muted: rgba(235, 224, 206, 0.45);
+  --bg-input: #fcf6eb;
+  --bg-input-disabled: rgba(235, 224, 206, 0.55);
+  --bg-toggle: rgba(255, 250, 240, 0.85);
+  --bg-kbd: rgba(138, 108, 78, 0.12);
   --border-warm: rgba(138, 108, 78, 0.22);
   --text-main: #3e3026;
   --text-muted: #7a6655;
   --accent: #c96e4b;
   --accent-soft: rgba(201, 110, 75, 0.14);
+}
+
+body.dark-mode {
+  --bg-cream: rgba(28, 31, 40, 0.88);
+  --bg-card: #1e222d;
+  --bg-card-inner: #262b38;
+  --bg-card-muted: rgba(36, 41, 52, 0.65);
+  --bg-input: #1a1e28;
+  --bg-input-disabled: rgba(28, 32, 42, 0.65);
+  --bg-toggle: rgba(38, 43, 56, 0.9);
+  --bg-kbd: rgba(215, 200, 180, 0.12);
+  --border-warm: rgba(218, 205, 188, 0.16);
+  --text-main: #ede5d8;
+  --text-muted: #a79e93;
+  --accent: #d47b59;
+  --accent-soft: rgba(212, 123, 89, 0.22);
+}
+
+body.dark-mode .pill {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+}
+
+body.dark-mode .modal-card {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+
+body.dark-mode .modal-backdrop {
+  background: rgba(10, 12, 18, 0.58);
+}
+
+body.dark-mode .popover-menu {
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+
+body.dark-mode .icon-btn:hover {
+  background: rgba(255, 240, 220, 0.08);
+}
+
+body.dark-mode .chip:hover {
+  background: rgba(255, 240, 220, 0.08);
 }
 
 * {
@@ -174,6 +221,28 @@ canvas:active {
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.title-pill .dot:hover {
+  transform: scale(1.22);
+}
+
+.title-pill .dot.awaiting-spawn {
+  transform: scale(1.3);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+  animation: dot-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes dot-pulse {
+  0%, 100% { box-shadow: 0 0 0 4px var(--accent-soft); }
+  50% { box-shadow: 0 0 0 9px var(--accent-soft); }
+}
+
+body.walk-await-spawn canvas {
+  cursor: crosshair !important;
 }
 
 .title-pill h1 {
@@ -453,7 +522,7 @@ canvas:active {
   width: min(680px, 100%);
   max-height: 82vh;
   overflow-y: auto;
-  background: #fcf6eb;
+  background: var(--bg-card);
   border: 1px solid var(--border-warm);
   border-radius: 20px;
   padding: 20px 22px;
@@ -480,13 +549,13 @@ canvas:active {
 .postcard {
   padding: 14px;
   border-radius: 14px;
-  background: #fffaf0;
+  background: var(--bg-card-inner);
   border: 1px solid var(--border-warm);
 }
 
 .postcard.locked {
   opacity: 0.65;
-  background: rgba(235, 224, 206, 0.45);
+  background: var(--bg-card-muted);
 }
 
 .postcard h3 {
@@ -519,7 +588,7 @@ canvas:active {
   gap: 8px;
   padding: 7px 10px;
   border-radius: 10px;
-  background: #fffaf0;
+  background: var(--bg-card-inner);
   border: 1px solid var(--border-warm);
   font-size: 0.8rem;
   color: var(--text-muted);
@@ -530,7 +599,7 @@ canvas:active {
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--text-main);
-  background: rgba(138, 108, 78, 0.12);
+  background: var(--bg-kbd);
   border: 1px solid var(--border-warm);
   border-radius: 6px;
   padding: 2px 6px;
@@ -552,7 +621,7 @@ canvas:active {
 .settings-section {
   padding: 12px 14px;
   border-radius: 14px;
-  background: #fffaf0;
+  background: var(--bg-card-inner);
   border: 1px solid var(--border-warm);
   margin-bottom: 10px;
 }
@@ -586,7 +655,7 @@ canvas:active {
   padding: 6px 11px;
   border-radius: 10px;
   border: 1px solid var(--border-warm);
-  background: #fcf6eb;
+  background: var(--bg-input);
   color: var(--text-main);
   font-size: 0.82rem;
   font-family: inherit;
@@ -602,7 +671,7 @@ canvas:active {
 .seed-input:disabled {
   opacity: 0.68;
   cursor: not-allowed;
-  background: rgba(235, 224, 206, 0.55);
+  background: var(--bg-input-disabled);
 }
 
 .seed-random-toggle {
@@ -611,7 +680,7 @@ canvas:active {
   gap: 6px;
   padding: 6px 10px;
   border-radius: 999px;
-  background: rgba(255, 250, 240, 0.85);
+  background: var(--bg-toggle);
   border: 1px solid var(--border-warm);
   font-size: 0.78rem;
   font-weight: 600;
@@ -655,7 +724,11 @@ canvas:active {
 .hud.cine-active .icon-rail,
 .hud.cine-active .hud-right-col,
 .hud.cine-active .hud-bottom,
-.hud.cine-active .hint-pill {
+.hud.cine-active .hint-pill,
+.hud.walk-active .icon-rail,
+.hud.walk-active .hud-right-col,
+.hud.walk-active .hud-bottom,
+.hud.walk-active .hint-pill {
   display: none;
 }
 

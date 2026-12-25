@@ -11,7 +11,7 @@ import {
   type StructureKind,
 } from './StationAssets';
 import { createSingleBankTreeMesh, createTreeVariantMesh, type TreeVariant } from './TreeAssets';
-import { createLampVariantMesh, type LampVariant } from './LampAssets';
+import { createLampVariantMesh, getLampVariantCount, type LampVariant } from './LampAssets';
 import {
   createDetailVariantMesh,
   createFootbridgeMesh,
@@ -261,6 +261,11 @@ export class DioramaScene {
     bush_moss: 0,
     flowers_wild: 0,
     rocks_moss: 0,
+  };
+  private lampVariantStep: Record<LampVariant, number> = {
+    iron: 0,
+    garden: 0,
+    harbor: 0,
   };
   private previewCherryTree: THREE.Group | null = null;
   private previewPineTree: THREE.Group | null = null;
@@ -1349,7 +1354,8 @@ export class DioramaScene {
       this.makePreviewTranslucent(group);
       this.normalPreviewGroup.add(group);
     } else if (kind && isLampPropType(kind)) {
-      const { group } = createLampVariantMesh(resolveLampVariant(kind));
+      const lv = resolveLampVariant(kind);
+      const { group } = createLampVariantMesh(lv, this.lampVariantStep[lv]);
       this.makePreviewTranslucent(group);
       this.normalPreviewGroup.add(group);
     } else if (kind && isDetailPropType(kind)) {
@@ -1374,6 +1380,15 @@ export class DioramaScene {
     const flora = createDesertFloraMesh(kind, this.desertVariantStep[kind]);
     this.makePreviewTranslucent(flora);
     this.normalPreviewGroup.add(flora);
+    this.updateStructurePreview(this.lastHoveredTile);
+  }
+
+  private rebuildLampPreview(kind: LampPropType): void {
+    this.clearPreviewGroup(this.normalPreviewGroup);
+    const lv = resolveLampVariant(kind);
+    const { group } = createLampVariantMesh(lv, this.lampVariantStep[lv]);
+    this.makePreviewTranslucent(group);
+    this.normalPreviewGroup.add(group);
     this.updateStructurePreview(this.lastHoveredTile);
   }
 
@@ -1462,13 +1477,21 @@ export class DioramaScene {
     return isSubTilePropType(type) || isTreePropType(type) || isDesertFloraPropType(type);
   }
 
-  private hasLampAtOffset(tile: TileData, ox: number, oz: number): boolean {
+  private getLampEntryAtOffset(
+    tile: TileData,
+    ox: number,
+    oz: number,
+  ): NonNullable<TileData['prop']> | null {
     const matches = (p: NonNullable<TileData['prop']>): boolean =>
       (isSubTilePropType(p.type) || (Boolean(tile.hasStream) && this.isBankPropType(p.type))) &&
       Math.abs((p.offsetX ?? 0) - ox) < 0.08 &&
       Math.abs((p.offsetZ ?? 0) - oz) < 0.08;
-    if (tile.prop && matches(tile.prop)) return true;
-    return tile.extraLamps?.some(matches) ?? false;
+    if (tile.prop && matches(tile.prop)) return tile.prop;
+    return tile.extraLamps?.find(matches) ?? null;
+  }
+
+  private hasLampAtOffset(tile: TileData, ox: number, oz: number): boolean {
+    return this.getLampEntryAtOffset(tile, ox, oz) !== null;
   }
 
   private getTileLamps(tile: TileData): NonNullable<TileData['prop']>[] {
@@ -1658,6 +1681,13 @@ export class DioramaScene {
       isSubTilePreview &&
       (hasTrack || hasRoad) &&
       this.isSubTileClearOnTrackOrRoad(tile, this.structurePreviewKind, snap.ox, snap.oz);
+    const existingAtSnap =
+      isSubTilePreview || isBankEligible ? this.getLampEntryAtOffset(tile, snap.ox, snap.oz) : null;
+    const canCycleExistingLamp =
+      Boolean(existingAtSnap) &&
+      isLampPropType(this.structurePreviewKind) &&
+      isLampPropType(existingAtSnap!.type) &&
+      resolveLampVariant(existingAtSnap!.type) === resolveLampVariant(this.structurePreviewKind);
     const isInvalid = isCross
       ? !hasTrack || isCrossRamp || Boolean(tile.prop)
       : isFootbridge || isWaterwheel
@@ -1674,7 +1704,7 @@ export class DioramaScene {
               ),
           ) ||
           (isTwoTilePropType(this.structurePreviewKind) && !isBankOasisPreview && !this.canOccupyPartner(tile, rotY)) ||
-          ((isSubTilePreview || isBankEligible) && this.hasLampAtOffset(tile, snap.ox, snap.oz));
+          Boolean(existingAtSnap && !canCycleExistingLamp);
 
     const useCompactBankMesh =
       Boolean(bankAnchor) && (isTreePreview || isBankDesertPreview);
@@ -3023,7 +3053,39 @@ export class DioramaScene {
         : bankAnchor
           ? { ox: bankAnchor.ox, oz: bankAnchor.oz, autoRotY: undefined }
           : this.computeSubTileSnap(type, world, clickPoint);
-      if (this.hasLampAtOffset(tile, snap.ox, snap.oz)) {
+      const existingEntry = this.getLampEntryAtOffset(tile, snap.ox, snap.oz);
+      if (existingEntry) {
+        // Clicking directly on an existing lamp of the same type cycles its base (0 -> 1 -> 2 -> 0) in place!
+        if (
+          explicitOffset === undefined &&
+          explicitVariant === undefined &&
+          isLampPropType(type) &&
+          isLampPropType(existingEntry.type) &&
+          resolveLampVariant(existingEntry.type) === resolveLampVariant(type)
+        ) {
+          const lv = resolveLampVariant(type);
+          const count = getLampVariantCount(lv);
+          const nextVariant = ((existingEntry.variant ?? 0) + 1) % count;
+          const prevPos = existingEntry.mesh.position.clone();
+          const prevRotY = existingEntry.mesh.rotation.y;
+          this.root.remove(existingEntry.mesh);
+          existingEntry.mesh.traverse((obj) => {
+            if (obj instanceof THREE.Mesh && !obj.userData.sharedGeo) obj.geometry.dispose();
+          });
+          if (existingEntry.glowMat) existingEntry.glowMat.dispose();
+          const { group, lightOffset, glowMat } = createLampVariantMesh(lv, nextVariant);
+          group.position.copy(prevPos);
+          group.rotation.y = prevRotY;
+          group.scale.setScalar(animate ? 0.01 : 1);
+          this.root.add(group);
+          existingEntry.mesh = group;
+          existingEntry.variant = nextVariant;
+          existingEntry.lightOffset = lightOffset;
+          existingEntry.glowMat = glowMat;
+          existingEntry.spawnAge = animate ? 0 : 0.35;
+          this.refreshActivePropTile(tile);
+          return true;
+        }
         return false;
       }
       const rotY =
@@ -3034,7 +3096,11 @@ export class DioramaScene {
             : this.lampRotStep * (Math.PI / 4);
       let entry: NonNullable<TileData['prop']>;
       if (isLampPropType(type)) {
-        const { group, lightOffset, glowMat } = createLampVariantMesh(resolveLampVariant(type));
+        const lv = resolveLampVariant(type);
+        const count = getLampVariantCount(lv);
+        const variant =
+          explicitVariant !== undefined ? explicitVariant : this.lampVariantStep[lv];
+        const { group, lightOffset, glowMat } = createLampVariantMesh(lv, variant);
         group.position.set(world.x + snap.ox, tile.topY, world.z + snap.oz);
         group.rotation.y = rotY;
         group.scale.setScalar(initialScale);
@@ -3044,11 +3110,19 @@ export class DioramaScene {
           mesh: group,
           spawnAge: initialAge,
           phase,
+          variant,
           lightOffset,
           glowMat,
           offsetX: snap.ox || undefined,
           offsetZ: snap.oz || undefined,
         };
+        // Advance variation only on user placement so preview & placed piece always match
+        if (explicitVariant === undefined) {
+          this.lampVariantStep[lv] = (this.lampVariantStep[lv] + 1) % count;
+          if (this.structurePreviewKind === type) {
+            this.rebuildLampPreview(type);
+          }
+        }
       } else {
         const count = getDetailVariantCount(type);
         const variant =
@@ -3521,6 +3595,10 @@ export class DioramaScene {
 
   public setLeadCarHidden(hidden: boolean): void {
     this.train.setLeadCarHidden(hidden);
+  }
+
+  public setPortalBadgesVisible(visible: boolean): void {
+    this.tracks.setPortalBadgesVisible(visible);
   }
 
   public getGridSize(): number {
@@ -4447,7 +4525,7 @@ export class DioramaScene {
     }
   }
 
-  private gridToWorld(gx: number, gz: number): { x: number; z: number } {
+  public gridToWorld(gx: number, gz: number): { x: number; z: number } {
     return {
       x: gx * TILE_SIZE - this.half + TILE_SIZE / 2,
       z: gz * TILE_SIZE - this.half + TILE_SIZE / 2,

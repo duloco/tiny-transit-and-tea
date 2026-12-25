@@ -136,8 +136,18 @@ export class TrackNetwork {
     this.isShallowStreamAt = fn;
   }
   private readonly portalBadgeCache = new Map<string, THREE.SpriteMaterial>();
+  private readonly portalBadges: THREE.Sprite[] = [];
+  private portalBadgesVisible = true;
   private xrayEnabled = false;
   private xrayLevel = 1;
+
+  public setPortalBadgesVisible(visible: boolean): void {
+    if (this.portalBadgesVisible === visible) return;
+    this.portalBadgesVisible = visible;
+    for (const badge of this.portalBadges) {
+      badge.visible = visible;
+    }
+  }
 
   // Dedicated faded materials for viaducts & upper tracks above the active X-Ray level
   private readonly xrayViaductStoneMat = new THREE.MeshStandardMaterial({
@@ -447,6 +457,8 @@ export class TrackNetwork {
     badge.position.set(0, 0.88, 0);
     badge.scale.set(0.44, 0.44, 1);
     badge.renderOrder = 10;
+    badge.visible = this.portalBadgesVisible;
+    this.portalBadges.push(badge);
     archGroup.add(badge);
 
     this.group.add(archGroup);
@@ -1108,33 +1120,89 @@ export class TrackNetwork {
 
       dummy.position.copy(pos);
       dummy.position.y += 0.015;
-      const target = pos.clone().add(tan);
-      target.y = dummy.position.y;
-      dummy.lookAt(target);
+      // Tilt sleeper smoothly along the ramp slope so corners never poke up through rails
+      dummy.lookAt(pos.x + tan.x, dummy.position.y + tan.y, pos.z + tan.z);
       dummy.up.copy(UP);
       dummy.updateMatrix();
       sleeperMatrices.push(dummy.matrix.clone());
     }
 
-    const samples = 8;
-    const leftPts: THREE.Vector3[] = [];
-    const rightPts: THREE.Vector3[] = [];
-    const gaugeHalf = 0.14;
+    const samples = 10;
+    const gaugeHalf = 0.147;
+    // Flat-bottom flanged steel rail profile (local [sideOffset, yOffset])
+    // Top of sleeper = +0.0325; train wheel tread rests at ~+0.050
+    const profile: [number, number][] = [
+      [-0.021, 0.03],  // 0: outer foot bottom
+      [0.021, 0.03],   // 1: inner foot bottom
+      [0.021, 0.035],  // 2: inner foot lip
+      [0.009, 0.038],  // 3: inner web bottom
+      [0.009, 0.046],  // 4: inner web top
+      [0.015, 0.048],  // 5: inner head bottom
+      [0.015, 0.054],  // 6: inner head top
+      [-0.015, 0.054], // 7: outer head top
+      [-0.015, 0.048], // 8: outer head bottom
+      [-0.009, 0.046], // 9: outer web top
+      [-0.009, 0.038], // 10: outer web bottom
+      [-0.021, 0.035], // 11: outer foot lip
+    ];
 
+    const sampleFrames: { pos: THREE.Vector3; side: THREE.Vector3; up: THREE.Vector3 }[] = [];
     for (let i = 0; i <= samples; i++) {
       const u = i / samples;
       const pos = curve.getPointAt(u);
       const tan = curve.getTangentAt(u).normalize();
-      const side = new THREE.Vector3().crossVectors(tan, UP).normalize();
-
-      leftPts.push(pos.clone().addScaledVector(side, -gaugeHalf).add(new THREE.Vector3(0, 0.045, 0)));
-      rightPts.push(pos.clone().addScaledVector(side, gaugeHalf).add(new THREE.Vector3(0, 0.045, 0)));
+      const side = new THREE.Vector3().crossVectors(tan, UP);
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      else side.normalize();
+      // Keep cross-section strictly vertical at tile seams (u=0, u=1) so flat <-> ramp
+      // rail heads weld together with ZERO gap at the crest and ZERO overlap kink at the base!
+      const slopeUp = new THREE.Vector3().crossVectors(side, tan).normalize();
+      const seamBlend =
+        i === 0 || i === samples
+          ? 0
+          : Math.min(1, Math.min(u, 1 - u) / 0.22);
+      const up = new THREE.Vector3().copy(UP).lerp(slopeUp, seamBlend).normalize();
+      sampleFrames.push({ pos, side, up });
     }
 
-    const leftCurve = new THREE.CatmullRomCurve3(leftPts, false);
-    const rightCurve = new THREE.CatmullRomCurve3(rightPts, false);
-    railGeos.push(new THREE.TubeGeometry(leftCurve, 10, 0.02, 5, false));
-    railGeos.push(new THREE.TubeGeometry(rightCurve, 10, 0.02, 5, false));
+    for (const sign of [-1, 1] as const) {
+      const offset = sign * gaugeHalf;
+      const positions: number[] = [];
+      const p00 = new THREE.Vector3();
+      const p01 = new THREE.Vector3();
+      const p10 = new THREE.Vector3();
+      const p11 = new THREE.Vector3();
+      const nProf = profile.length;
+
+      for (let s = 0; s < samples; s++) {
+        const f0 = sampleFrames[s];
+        const f1 = sampleFrames[s + 1];
+        for (let k = 0; k < nProf; k++) {
+          const [xA, yA] = profile[k];
+          const [xB, yB] = profile[(k + 1) % nProf];
+
+          p00.copy(f0.pos).addScaledVector(f0.side, offset + xA).addScaledVector(f0.up, yA);
+          p01.copy(f0.pos).addScaledVector(f0.side, offset + xB).addScaledVector(f0.up, yB);
+          p10.copy(f1.pos).addScaledVector(f1.side, offset + xA).addScaledVector(f1.up, yA);
+          p11.copy(f1.pos).addScaledVector(f1.side, offset + xB).addScaledVector(f1.up, yB);
+
+          // Outward-facing winding (+up on rail head top, -side/+side on flanks)
+          positions.push(
+            p00.x, p00.y, p00.z,
+            p11.x, p11.y, p11.z,
+            p01.x, p01.y, p01.z,
+            p00.x, p00.y, p00.z,
+            p10.x, p10.y, p10.z,
+            p11.x, p11.y, p11.z,
+          );
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.computeVertexNormals();
+      railGeos.push(geo);
+    }
   }
 
   private addBufferStop(pos: THREE.Vector3, outDir: THREE.Vector3): void {
@@ -1822,6 +1890,7 @@ export class TrackNetwork {
   }
 
   private clearMeshes(): void {
+    this.portalBadges.length = 0;
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
       this.group.remove(child);

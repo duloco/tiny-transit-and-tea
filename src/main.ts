@@ -122,21 +122,45 @@ const SPEED_STEPS = [0.5, 1, 2, 3] as const;
 let trainSpeedMult = 2;
 
 /**
- * Separable 9-tap Gaussian Tilt-Shift / Diorama Depth of Field
- * Inspired by Link's Awakening (Switch), Tiny Glade and Dorfromantik:
- * - Zero color grading / vignette / darkening (preserves exact ACESFilmic colors)
- * - Runs on MSAA render target (samples: 4) so in-focus rails stay razor smooth
- * - 2-pass separable (H + V = 18 taps total for a creamy 81-pixel Gaussian blur)
+ * Real 3D Depth-based Cozy Optical DoF (no fake horizontal bars!):
+ * - Main color pass renders at full MSAA (samples: 4) preserving exact ACESFilmic colors
+ * - Lightweight half-res linear view-Z depth pass (with USE_INSTANCING support) gives
+ *   exact per-pixel 3D distance, zero WebGL2 DepthTexture/MSAA conflicts
+ * - Auto-focus locks onto the active train/car distance every frame
+ * - 16-tap Vogel disc with CoC-aware edge weighting keeps sharp silhouettes razor crisp
+ *   while distant mountains, background trees and sky melt smoothly into creamy bokeh
  */
-const TiltShiftBlurShader = {
+const LinearDepthMaterial = new THREE.ShaderMaterial({
+  vertexShader: /* glsl */ `
+    varying float vViewZ;
+    void main() {
+      vec4 mvPos = vec4(position, 1.0);
+      #ifdef USE_INSTANCING
+        mvPos = instanceMatrix * mvPos;
+      #endif
+      mvPos = modelViewMatrix * mvPos;
+      vViewZ = -mvPos.z;
+      gl_Position = projectionMatrix * mvPos;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    varying float vViewZ;
+    void main() {
+      gl_FragColor = vec4(vViewZ, 0.0, 0.0, 1.0);
+    }
+  `,
+});
+
+const OpticalDofShader = {
   uniforms: {
     tDiffuse: { value: null },
-    uDirection: { value: new THREE.Vector2(1, 0) },
+    tDepth: { value: null },
     uTexelSize: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
-    uFocusY: { value: 0.44 },
-    uFocusRange: { value: 0.13 },
-    uFalloff: { value: 0.24 },
-    uBlur: { value: 4.2 },
+    uFocusDist: { value: 3.0 },
+    uFocusRange: { value: 1.8 },
+    uFarFalloff: { value: 9.0 },
+    uNearFalloff: { value: 1.2 },
+    uMaxBlur: { value: 5.5 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -147,43 +171,73 @@ const TiltShiftBlurShader = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform vec2 uDirection;
+    uniform sampler2D tDepth;
     uniform vec2 uTexelSize;
-    uniform float uFocusY;
+    uniform float uFocusDist;
     uniform float uFocusRange;
-    uniform float uFalloff;
-    uniform float uBlur;
+    uniform float uFarFalloff;
+    uniform float uNearFalloff;
+    uniform float uMaxBlur;
     varying vec2 vUv;
 
+    float computeCoc(float dist) {
+      float delta = dist - uFocusDist;
+      float halfBand = uFocusRange * 0.5;
+      if (delta > halfBand) {
+        return clamp((delta - halfBand) / max(0.001, uFarFalloff), 0.0, 1.0);
+      }
+      if (delta < -halfBand) {
+        // Softer near-field blur so close tracks/edges stay pleasant
+        return clamp((-delta - halfBand) / max(0.001, uNearFalloff), 0.0, 1.0) * 0.65;
+      }
+      return 0.0;
+    }
+
     void main() {
-      float dist = abs(vUv.y - uFocusY);
-      float coc = smoothstep(uFocusRange, uFocusRange + uFalloff, dist);
-      // Slight cubic ease so the sharp focal band stays crisp and edges melt smoothly
-      coc = coc * coc * (3.0 - 2.0 * coc);
-      if (coc < 0.01 || uBlur < 0.05) {
-        gl_FragColor = texture2D(tDiffuse, vUv);
+      float centerDist = texture2D(tDepth, vUv).r;
+      float centerCoc = computeCoc(centerDist);
+      vec3 centerCol = texture2D(tDiffuse, vUv).rgb;
+
+      if (centerCoc < 0.02 || uMaxBlur < 0.1) {
+        gl_FragColor = vec4(centerCol, 1.0);
         return;
       }
 
-      vec2 stepUv = uDirection * uTexelSize * (coc * uBlur);
-      vec3 sum = texture2D(tDiffuse, vUv).rgb * 0.227027;
-      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.1945946;
-      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 1.0, vec2(0.001), vec2(0.999))).rgb * 0.1945946;
-      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 2.0, vec2(0.001), vec2(0.999))).rgb * 0.1216216;
-      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 2.0, vec2(0.001), vec2(0.999))).rgb * 0.1216216;
-      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 3.0, vec2(0.001), vec2(0.999))).rgb * 0.054054;
-      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 3.0, vec2(0.001), vec2(0.999))).rgb * 0.054054;
-      sum += texture2D(tDiffuse, clamp(vUv + stepUv * 4.0, vec2(0.001), vec2(0.999))).rgb * 0.016216;
-      sum += texture2D(tDiffuse, clamp(vUv - stepUv * 4.0, vec2(0.001), vec2(0.999))).rgb * 0.016216;
+      // Smooth cubic ease for natural optical lens transition
+      float radiusPx = centerCoc * centerCoc * (3.0 - 2.0 * centerCoc) * uMaxBlur;
+      vec2 radiusUv = uTexelSize * radiusPx;
 
-      gl_FragColor = vec4(sum, 1.0);
+      vec3 sum = centerCol;
+      float totalW = 1.0;
+
+      // 16-tap Vogel (golden-angle) disc for smooth circular bokeh with no bar artifacts
+      const float GOLDEN = 2.39996323;
+      for (int i = 0; i < 16; i++) {
+        float fi = float(i) + 0.5;
+        float r = sqrt(fi / 16.0);
+        float a = fi * GOLDEN;
+        vec2 off = vec2(cos(a), sin(a)) * r * radiusUv;
+        vec2 sUv = clamp(vUv + off, vec2(0.001), vec2(0.999));
+
+        float sDist = texture2D(tDepth, sUv).r;
+        float sCoc = computeCoc(sDist);
+        // Prevent crisp foreground objects (train, near trees) from bleeding into background blur
+        float bleedWeight = sDist < centerDist - 0.15 ? smoothstep(0.0, 0.35, sCoc) : 1.0;
+        float w = bleedWeight * (0.45 + 0.55 * sCoc);
+        sum += texture2D(tDiffuse, sUv).rgb * w;
+        totalW += w;
+      }
+
+      gl_FragColor = vec4(sum / max(0.0001, totalW), 1.0);
     }
   `,
 };
 
 let cineComposer: EffectComposer | null = null;
-let cineDofH: ShaderPass | null = null;
-let cineDofV: ShaderPass | null = null;
+let cineDepthTarget: THREE.WebGLRenderTarget | null = null;
+let cineDofPass: ShaderPass | null = null;
+const depthClearColor = new THREE.Color(120, 120, 120);
+const savedClearColor = new THREE.Color();
 
 function ensureCineComposer(): EffectComposer {
   if (cineComposer) return cineComposer;
@@ -197,27 +251,55 @@ function ensureCineComposer(): EffectComposer {
     samples: renderer.capabilities.isWebGL2 ? 4 : 0,
   });
 
+  cineDepthTarget = new THREE.WebGLRenderTarget(
+    Math.max(1, Math.floor(rtW * 0.5)),
+    Math.max(1, Math.floor(rtH * 0.5)),
+    {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: true,
+    },
+  );
+
   const composer = new EffectComposer(renderer, rt);
   composer.setPixelRatio(dpr);
   composer.setSize(w, h);
   composer.addPass(new RenderPass(scene, cineCamera));
 
-  const dofH = new ShaderPass(TiltShiftBlurShader);
-  dofH.uniforms.uDirection.value.set(1, 0);
-  dofH.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
-  composer.addPass(dofH);
-
-  const dofV = new ShaderPass(TiltShiftBlurShader);
-  dofV.uniforms.uDirection.value.set(0, 1);
-  dofV.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
-  composer.addPass(dofV);
+  const dofPass = new ShaderPass(OpticalDofShader);
+  dofPass.uniforms.tDepth.value = cineDepthTarget.texture;
+  dofPass.uniforms.uTexelSize.value.set(1 / Math.max(1, w), 1 / Math.max(1, h));
+  composer.addPass(dofPass);
 
   composer.addPass(new OutputPass());
 
   cineComposer = composer;
-  cineDofH = dofH;
-  cineDofV = dofV;
+  cineDofPass = dofPass;
   return composer;
+}
+
+function renderCineDepthPass(): void {
+  if (!cineDepthTarget) return;
+  const prevTarget = renderer.getRenderTarget();
+  const prevOverride = scene.overrideMaterial;
+  const prevShadowAuto = renderer.shadowMap.autoUpdate;
+  renderer.getClearColor(savedClearColor);
+  const prevAlpha = renderer.getClearAlpha();
+
+  renderer.shadowMap.autoUpdate = false;
+  atmosphere.setDepthPassMode(true);
+  scene.overrideMaterial = LinearDepthMaterial;
+  renderer.setRenderTarget(cineDepthTarget);
+  renderer.setClearColor(depthClearColor, 1);
+  renderer.clear();
+  renderer.render(scene, cineCamera);
+
+  scene.overrideMaterial = prevOverride;
+  atmosphere.setDepthPassMode(false);
+  renderer.setRenderTarget(prevTarget);
+  renderer.setClearColor(savedClearColor, prevAlpha);
+  renderer.shadowMap.autoUpdate = prevShadowAuto;
 }
 const atmosphere = new Atmosphere(scene);
 function isTreeTool(
@@ -365,6 +447,122 @@ const cineFpvBtn = document.getElementById('cine-fpv-btn');
 const cineFxBtn = document.getElementById('cine-fx-btn');
 const cineTargetBtn = document.getElementById('cine-target-btn');
 const cineNextCarBtn = document.getElementById('cine-next-car-btn');
+const cineTimeBtn = document.getElementById('cine-time-btn');
+const cineWeatherBtn = document.getElementById('cine-weather-btn');
+const secretWalkDot = document.getElementById('secret-walk-dot');
+const walkBarEl = document.getElementById('walk-bar');
+const walkRespawnBtn = document.getElementById('walk-respawn-btn');
+const walkTimeBtn = document.getElementById('walk-time-btn');
+const walkWeatherBtn = document.getElementById('walk-weather-btn');
+const walkFxBtn = document.getElementById('walk-fx-btn');
+const walkHideUiBtn = document.getElementById('walk-hide-ui-btn');
+const exitWalkBtn = document.getElementById('exit-walk-btn');
+
+// Easter Egg #2: Free Fly Camera Mode
+let walkAwaitSpawn = false;
+let walkMode = false;
+let walkFxEnabled = true;
+let walkUiHidden = false;
+let walkSpeedMult = 1.0;
+const walkPos = new THREE.Vector3();
+const walkFwd = new THREE.Vector3();
+const walkRight = new THREE.Vector3();
+let walkYaw = 0;
+let walkPitch = -0.1;
+let walkDragging = false;
+let walkDragPointerId: number | null = null;
+let walkLastX = 0;
+let walkLastY = 0;
+const walkKeys = new Set<string>();
+
+const TIME_LABELS: Record<TimePreset, string> = {
+  morning: 'Manhã',
+  autumn: 'Outono',
+  twilight: 'Crepúsculo',
+};
+
+function syncCineAtmosphereUI(): void {
+  const preset = atmosphere.getPreset();
+  for (const btn of [cineTimeBtn, walkTimeBtn]) {
+    if (btn) {
+      btn.textContent = TIME_LABELS[preset];
+      btn.classList.toggle('active', preset !== 'morning');
+    }
+  }
+  const raining = rainToggle?.classList.contains('active') ?? false;
+  const wLabel = raining ? 'Chuva' : snowActive ? 'Neve' : 'Limpo';
+  for (const btn of [cineWeatherBtn, walkWeatherBtn]) {
+    if (btn) {
+      btn.textContent = wLabel;
+      btn.classList.toggle('active', raining || snowActive);
+    }
+  }
+}
+
+function setWalkAwaitSpawn(enabled: boolean): void {
+  walkAwaitSpawn = enabled;
+  document.body.classList.toggle('walk-await-spawn', enabled);
+  secretWalkDot?.classList.toggle('awaiting-spawn', enabled);
+  if (enabled) {
+    if (cineMode) setCineMode(false);
+    if (photoMode) setPhotoMode(false);
+    showToast('Câmera Livre secreta! Clique em qualquer lugar do mapa para entrar...');
+  }
+}
+
+function syncWalkUI(): void {
+  hudEl?.classList.toggle('walk-active', walkMode);
+  walkBarEl?.classList.toggle('hidden', !walkMode || walkUiHidden);
+  hudEl?.classList.toggle('cine-ui-hidden', walkMode ? walkUiHidden : cineUiHidden);
+  cineShowUiBtn?.classList.toggle('hidden', !(walkMode ? walkUiHidden : cineUiHidden));
+  walkFxBtn?.classList.toggle('active', walkFxEnabled);
+  syncCineAtmosphereUI();
+}
+
+function enterWalkModeAt(spawnPoint: THREE.Vector3): void {
+  setWalkAwaitSpawn(false);
+  if (cineMode) setCineMode(false);
+  if (photoMode) setPhotoMode(false);
+  walkMode = true;
+  walkUiHidden = false;
+  walkDragging = false;
+  walkDragPointerId = null;
+  walkKeys.clear();
+  const eyeY = Math.max(spawnPoint.y, diorama.getGroundHeightAt(spawnPoint.x, spawnPoint.z)) + 0.55;
+  walkPos.set(spawnPoint.x, eyeY, spawnPoint.z);
+  // Look gently toward the center of the diorama on entry
+  walkYaw = Math.atan2(-walkPos.x, -walkPos.z);
+  walkPitch = -0.08;
+  hoveredTile = null;
+  diorama.setHoveredTile(null);
+  xrayUserEnabled = false;
+  syncXRayState();
+  diorama.setPortalBadgesVisible(false);
+  diorama.setTunnelFpvCutout(false);
+  diorama.setLeadCarHidden(false);
+  atmosphere.syncCineCamera(true, walkPos);
+  isoCamera.setLeftDragPan(false);
+  isoCamera.setWheelZoom(false);
+  syncWalkUI();
+  audio.playSwitch();
+  showToast('WASD: Voar · Q/E: Altura · Arraste: Olhar · Scroll: Velocidade · H: UI · Esc: Sair');
+}
+
+function exitWalkMode(returnToRespawn = false): void {
+  walkMode = false;
+  walkUiHidden = false;
+  walkDragging = false;
+  walkDragPointerId = null;
+  walkKeys.clear();
+  diorama.setPortalBadgesVisible(!cineMode && !photoMode);
+  atmosphere.syncCineCamera(cineMode, cineCamera.position);
+  isoCamera.setLeftDragPan(activeTool === 'inspect' || photoMode);
+  isoCamera.setWheelZoom(true);
+  syncWalkUI();
+  if (returnToRespawn) {
+    setWalkAwaitSpawn(true);
+  }
+}
 
 function syncCineTargetUI(): void {
   const isCar = cineTarget === 'car';
@@ -423,6 +621,7 @@ function syncXRayState(): void {
 function setPhotoMode(enabled: boolean): void {
   if (enabled && cineMode) setCineMode(false);
   photoMode = enabled;
+  diorama.setPortalBadgesVisible(!cineMode && !photoMode);
   hudEl?.classList.toggle('hidden', enabled);
   photoBarEl?.classList.toggle('hidden', !enabled);
   syncXRayState();
@@ -436,6 +635,11 @@ function setPhotoMode(enabled: boolean): void {
 }
 
 function setCineUiHidden(hidden: boolean): void {
+  if (walkMode) {
+    walkUiHidden = hidden;
+    syncWalkUI();
+    return;
+  }
   cineUiHidden = hidden && cineMode;
   hudEl?.classList.toggle('cine-ui-hidden', cineUiHidden);
   cineBarEl?.classList.toggle('hidden', !cineMode || cineUiHidden);
@@ -470,6 +674,8 @@ function setTrainSpeed(mult: number, save = true): void {
 
 function setCineMode(enabled: boolean): void {
   if (enabled) {
+    if (walkMode) exitWalkMode(false);
+    if (walkAwaitSpawn) setWalkAwaitSpawn(false);
     const trainReady = diorama.getTrainCinematicState().ready;
     const carReady = diorama.getCarCinematicState().ready;
     if (!trainReady && !carReady) {
@@ -481,11 +687,14 @@ function setCineMode(enabled: boolean): void {
     if (photoMode) setPhotoMode(false);
   }
   cineMode = enabled;
+  diorama.setPortalBadgesVisible(!cineMode && !photoMode);
+  atmosphere.syncCineCamera(cineMode, cineCamera.position);
   cineInitialized = false;
   hudEl?.classList.toggle('cine-active', enabled);
   setCineUiHidden(false);
   syncCineTargetUI();
-  diorama.setTrainHeadlamp(enabled && atmosphere.getPreset() !== 'morning');
+  syncCineAtmosphereUI();
+  diorama.setTrainHeadlamp(atmosphere.getPreset() !== 'morning');
   if (enabled) {
     hoveredTile = null;
     diorama.setHoveredTile(null);
@@ -547,6 +756,21 @@ function renderPostcardModal(): void {
   }).join('');
 }
 
+const darkModeBtn = document.getElementById('dark-mode-btn');
+let darkMode = false;
+
+function setDarkMode(enabled: boolean, immediate = false): void {
+  darkMode = enabled;
+  document.body.classList.toggle('dark-mode', enabled);
+  if (darkModeBtn) {
+    darkModeBtn.classList.toggle('active', enabled);
+    darkModeBtn.setAttribute('aria-pressed', String(enabled));
+    const label = darkModeBtn.querySelector('.rail-label');
+    if (label) label.textContent = enabled ? 'Claro' : 'Escuro';
+  }
+  atmosphere.setDarkBackdrop(enabled, immediate);
+}
+
 function buildSavePayload() {
   return {
     version: 1 as const,
@@ -560,6 +784,7 @@ function buildSavePayload() {
     audioChannels: audio.getChannels(),
     trainStyle: diorama.getTrainStyle(),
     carsEnabled: diorama.getCarsEnabled(),
+    darkMode,
   };
 }
 
@@ -583,6 +808,7 @@ function syncAudioUI(): void {
 function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
   if (!data) return;
   diorama.loadSnapshot(data.snapshot);
+  atmosphere.setTheme(diorama.getTheme());
   atmosphere.setBoardSize(diorama.getGridSize());
   cozy.setUnlockedIds(data.unlockedPostcards ?? []);
   const preset = data.timePreset ?? 'morning';
@@ -590,12 +816,17 @@ function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
   document.querySelectorAll('[data-time]').forEach((b) => {
     b.classList.toggle('active', (b as HTMLElement).dataset.time === preset);
   });
+  diorama.setTrainHeadlamp(preset !== 'morning');
+  syncCineAtmosphereUI();
   if (typeof data.muted === 'boolean') {
     audio.setMuted(data.muted);
   }
   if (typeof data.carsEnabled === 'boolean') {
     diorama.setCarsEnabled(data.carsEnabled);
     syncCarsUI(data.carsEnabled);
+  }
+  if (typeof data.darkMode === 'boolean') {
+    setDarkMode(data.darkMode, true);
   }
   if (data.audioChannels) {
     audio.setChannels(data.audioChannels);
@@ -609,6 +840,7 @@ function applySavedSettings(data: ReturnType<SaveSystem['load']>): void {
   snowActive = wantSnow;
   atmosphere.setSnow(wantSnow);
   snowToggle?.classList.toggle('active', wantSnow);
+  syncCineAtmosphereUI();
 
   if (typeof data.trainSpeedMult === 'number' && data.trainSpeedMult > 0) {
     setTrainSpeed(data.trainSpeedMult, false);
@@ -1280,6 +1512,23 @@ function pickEyedropperTool(tile: NonNullable<ReturnType<DioramaScene['getTileFr
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (walkAwaitSpawn && e.button === 0) {
+    updateHoveredTile(e.clientX, e.clientY);
+    if (hoveredPoint) {
+      enterWalkModeAt(hoveredPoint);
+    } else if (hoveredTile) {
+      const w = diorama.gridToWorld(hoveredTile.gx, hoveredTile.gz);
+      enterWalkModeAt(new THREE.Vector3(w.x, hoveredTile.topY, w.z));
+    }
+    return;
+  }
+  if (walkMode) {
+    walkDragging = true;
+    walkDragPointerId = e.pointerId;
+    walkLastX = e.clientX;
+    walkLastY = e.clientY;
+    return;
+  }
   if (cineMode) {
     cineDragging = true;
     cineDragPointerId = e.pointerId;
@@ -1359,6 +1608,16 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
+  if (walkMode) {
+    if (!walkDragging || (walkDragPointerId !== null && e.pointerId !== walkDragPointerId)) return;
+    const dx = e.clientX - walkLastX;
+    const dy = e.clientY - walkLastY;
+    walkLastX = e.clientX;
+    walkLastY = e.clientY;
+    walkYaw -= dx * 0.0055;
+    walkPitch = THREE.MathUtils.clamp(walkPitch - dy * 0.0045, -1.35, 1.35);
+    return;
+  }
   if (cineMode) {
     if (!cineDragging || (cineDragPointerId !== null && e.pointerId !== cineDragPointerId)) return;
     const dx = e.clientX - cineLastX;
@@ -1402,6 +1661,11 @@ renderer.domElement.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', (e) => {
+  if (walkMode && (walkDragPointerId === null || e.pointerId === walkDragPointerId)) {
+    walkDragging = false;
+    walkDragPointerId = null;
+    return;
+  }
   if (cineMode && (cineDragPointerId === null || e.pointerId === cineDragPointerId)) {
     cineDragging = false;
     cineDragPointerId = null;
@@ -1542,6 +1806,8 @@ document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
     document.querySelectorAll('[data-time]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     atmosphere.setPreset(preset);
+    syncCineAtmosphereUI();
+    diorama.setTrainHeadlamp(preset !== 'morning');
     refreshProgressAndSave();
   });
 });
@@ -1550,28 +1816,76 @@ const rainToggle = document.getElementById('rain-toggle');
 const snowToggle = document.getElementById('snow-toggle');
 let snowActive = false;
 
-rainToggle?.addEventListener('click', () => {
-  const active = audio.toggleRain();
-  atmosphere.setRain(active);
-  rainToggle.classList.toggle('active', active);
-  if (active && snowActive) {
-    snowActive = false;
-    atmosphere.setSnow(false);
-    snowToggle?.classList.remove('active');
-  }
+function setWeatherMode(mode: 'clear' | 'rain' | 'snow'): void {
+  const wantRain = mode === 'rain';
+  const wantSnow = mode === 'snow';
+  audio.setRainEnabled(wantRain);
+  atmosphere.setRain(wantRain);
+  rainToggle?.classList.toggle('active', wantRain);
+  snowActive = wantSnow;
+  atmosphere.setSnow(wantSnow);
+  snowToggle?.classList.toggle('active', wantSnow);
+  syncCineAtmosphereUI();
   refreshProgressAndSave();
+}
+
+rainToggle?.addEventListener('click', () => {
+  const active = !(rainToggle.classList.contains('active'));
+  setWeatherMode(active ? 'rain' : 'clear');
 });
 
 snowToggle?.addEventListener('click', () => {
-  snowActive = !snowActive;
-  atmosphere.setSnow(snowActive);
-  snowToggle.classList.toggle('active', snowActive);
-  if (snowActive && rainToggle?.classList.contains('active')) {
-    audio.toggleRain();
-    atmosphere.setRain(false);
-    rainToggle.classList.remove('active');
-  }
+  setWeatherMode(!snowActive ? 'snow' : 'clear');
+});
+
+function cycleDayPreset(): void {
+  const order: TimePreset[] = ['morning', 'autumn', 'twilight'];
+  const cur = atmosphere.getPreset();
+  const next = order[(order.indexOf(cur) + 1) % order.length];
+  document.querySelectorAll('[data-time]').forEach((b) => {
+    b.classList.toggle('active', (b as HTMLElement).dataset.time === next);
+  });
+  atmosphere.setPreset(next);
+  syncCineAtmosphereUI();
+  diorama.setTrainHeadlamp(next !== 'morning');
   refreshProgressAndSave();
+}
+
+function cycleWeatherPreset(): void {
+  const raining = rainToggle?.classList.contains('active') ?? false;
+  const next = !raining && !snowActive ? 'rain' : raining ? 'snow' : 'clear';
+  setWeatherMode(next);
+}
+
+cineTimeBtn?.addEventListener('click', cycleDayPreset);
+cineWeatherBtn?.addEventListener('click', cycleWeatherPreset);
+walkTimeBtn?.addEventListener('click', cycleDayPreset);
+walkWeatherBtn?.addEventListener('click', cycleWeatherPreset);
+
+secretWalkDot?.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (walkMode) {
+    exitWalkMode(false);
+    return;
+  }
+  setWalkAwaitSpawn(!walkAwaitSpawn);
+});
+
+walkRespawnBtn?.addEventListener('click', () => {
+  exitWalkMode(true);
+});
+
+walkFxBtn?.addEventListener('click', () => {
+  walkFxEnabled = !walkFxEnabled;
+  syncWalkUI();
+});
+
+walkHideUiBtn?.addEventListener('click', () => {
+  setCineUiHidden(true);
+});
+
+exitWalkBtn?.addEventListener('click', () => {
+  exitWalkMode(false);
 });
 
 const soundToggle = document.getElementById('sound-toggle');
@@ -1609,6 +1923,11 @@ document.getElementById('close-postcards')?.addEventListener('click', () => {
 
 postcardModal?.addEventListener('click', (e) => {
   if (e.target === postcardModal) postcardModal.classList.add('hidden');
+});
+
+darkModeBtn?.addEventListener('click', () => {
+  setDarkMode(!darkMode);
+  refreshProgressAndSave();
 });
 
 document.getElementById('help-btn')?.addEventListener('click', () => {
@@ -1667,6 +1986,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-theme-pick]').forEach((btn) 
     const theme = btn.dataset.themePick as 'valley' | 'desert' | undefined;
     if (!theme) return;
     diorama.setTheme(theme);
+    atmosphere.setTheme(theme);
     syncSettingsModalInfo();
     refreshProgressAndSave();
     showToast(theme === 'desert' ? 'Tema Deserto aplicado!' : 'Tema Vale Verde aplicado!');
@@ -1951,6 +2271,12 @@ document.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((btn) => {
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
+    if (walkMode) {
+      e.preventDefault();
+      walkSpeedMult = THREE.MathUtils.clamp(walkSpeedMult - e.deltaY * 0.0012, 0.5, 3.5);
+      showToast(`Velocidade: ${walkSpeedMult.toFixed(1)}x`);
+      return;
+    }
     if (cineMode) {
       e.preventDefault();
       cineDistance = THREE.MathUtils.clamp(cineDistance + e.deltaY * 0.0022, 1.45, 6.4);
@@ -2134,9 +2460,44 @@ document.getElementById('redo-btn')?.addEventListener('click', () => {
   if (diorama.redo()) refreshProgressAndSave();
 });
 
+window.addEventListener('keyup', (e) => {
+  walkKeys.delete(e.code);
+});
+
+window.addEventListener('blur', () => {
+  walkKeys.clear();
+  walkDragging = false;
+  walkDragPointerId = null;
+});
+
 window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  if (walkMode) {
+    if (
+      e.code === 'Space' ||
+      e.code === 'ArrowUp' ||
+      e.code === 'ArrowDown' ||
+      e.code === 'ArrowLeft' ||
+      e.code === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
+    walkKeys.add(e.code);
+    if (e.code === 'KeyH') {
+      setCineUiHidden(!walkUiHidden);
+      return;
+    }
+    if (e.code === 'Escape') {
+      exitWalkMode(false);
+      return;
+    }
+    return;
+  }
+  if (walkAwaitSpawn && e.code === 'Escape') {
+    setWalkAwaitSpawn(false);
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
     e.preventDefault();
     if (e.shiftKey) {
@@ -2253,10 +2614,19 @@ window.addEventListener('resize', () => {
   if (cineComposer) {
     cineComposer.setSize(window.innerWidth, window.innerHeight);
   }
-  const invW = 1 / Math.max(1, window.innerWidth);
-  const invH = 1 / Math.max(1, window.innerHeight);
-  if (cineDofH) cineDofH.uniforms.uTexelSize.value.set(invW, invH);
-  if (cineDofV) cineDofV.uniforms.uTexelSize.value.set(invW, invH);
+  if (cineDepthTarget) {
+    const dpr = renderer.getPixelRatio();
+    cineDepthTarget.setSize(
+      Math.max(1, Math.floor(window.innerWidth * dpr * 0.5)),
+      Math.max(1, Math.floor(window.innerHeight * dpr * 0.5)),
+    );
+  }
+  if (cineDofPass) {
+    cineDofPass.uniforms.uTexelSize.value.set(
+      1 / Math.max(1, window.innerWidth),
+      1 / Math.max(1, window.innerHeight),
+    );
+  }
 });
 
 const clock = new THREE.Clock();
@@ -2264,7 +2634,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
   const elapsed = clock.elapsedTime;
 
-  if (!cineMode) {
+  if (!cineMode && !walkMode) {
     isoCamera.update(dt);
   }
   atmosphere.update(dt);
@@ -2281,6 +2651,61 @@ renderer.setAnimationLoop(() => {
     diorama.getTrainStyle(),
     diorama.getTrainCinematicState().inTunnel,
   );
+
+  if (walkMode) {
+    const sprint = walkKeys.has('ShiftLeft') || walkKeys.has('ShiftRight') ? 2.1 : 1.0;
+    const moveSpeed = 3.2 * walkSpeedMult * sprint * dt;
+    const fwdInput =
+      (walkKeys.has('KeyW') || walkKeys.has('ArrowUp') ? 1 : 0) -
+      (walkKeys.has('KeyS') || walkKeys.has('ArrowDown') ? 1 : 0);
+    const sideInput =
+      (walkKeys.has('KeyD') || walkKeys.has('ArrowRight') ? 1 : 0) -
+      (walkKeys.has('KeyA') || walkKeys.has('ArrowLeft') ? 1 : 0);
+    const vertInput =
+      (walkKeys.has('KeyE') || walkKeys.has('Space') ? 1 : 0) -
+      (walkKeys.has('KeyQ') || walkKeys.has('KeyC') ? 1 : 0);
+
+    // Facing vector from yaw/pitch
+    const cp = Math.cos(walkPitch);
+    walkFwd.set(Math.sin(walkYaw) * cp, Math.sin(walkPitch), Math.cos(walkYaw) * cp).normalize();
+    walkRight.crossVectors(walkFwd, worldUp).normalize();
+
+    if (fwdInput !== 0) {
+      walkPos.addScaledVector(walkFwd, fwdInput * moveSpeed);
+    }
+    if (sideInput !== 0) {
+      walkPos.addScaledVector(walkRight, sideInput * moveSpeed);
+    }
+    if (vertInput !== 0) {
+      walkPos.y += vertInput * moveSpeed;
+    }
+
+    const targetFov = 60;
+    if (Math.abs(cineCamera.fov - targetFov) > 0.05) {
+      cineCamera.fov = THREE.MathUtils.lerp(cineCamera.fov, targetFov, 1 - Math.exp(-6 * dt));
+      cineCamera.updateProjectionMatrix();
+    }
+    cineCamera.position.copy(walkPos);
+    cineLook.copy(walkPos).add(walkFwd);
+    cineCamera.lookAt(cineLook);
+    atmosphere.syncCineCamera(true, cineCamera.position);
+
+    if (walkFxEnabled) {
+      const composer = ensureCineComposer();
+      renderCineDepthPass();
+      if (cineDofPass) {
+        cineDofPass.uniforms.uFocusDist.value = 4.5;
+        cineDofPass.uniforms.uFocusRange.value = 5.5;
+        cineDofPass.uniforms.uFarFalloff.value = 12.0;
+        cineDofPass.uniforms.uNearFalloff.value = 1.0;
+        cineDofPass.uniforms.uMaxBlur.value = 3.2;
+      }
+      composer.render();
+    } else {
+      renderer.render(scene, cineCamera);
+    }
+    return;
+  }
 
   if (cineMode) {
     let state =
@@ -2380,22 +2805,20 @@ renderer.setAnimationLoop(() => {
     }
     cineCamera.position.copy(cinePos);
     cineCamera.lookAt(cineLook);
+    atmosphere.syncCineCamera(true, cineCamera.position);
 
     if (cineFxEnabled && !state.inTunnel) {
       const composer = ensureCineComposer();
-      const focusY = useFpv ? 0.36 : 0.44;
-      const focusRange = useFpv ? 0.20 : 0.13;
-      const falloff = useFpv ? 0.28 : 0.24;
-      const blur = useFpv ? 2.6 : 4.2;
-      if (cineDofH && cineDofV) {
-        cineDofH.uniforms.uFocusY.value = focusY;
-        cineDofH.uniforms.uFocusRange.value = focusRange;
-        cineDofH.uniforms.uFalloff.value = falloff;
-        cineDofH.uniforms.uBlur.value = blur;
-        cineDofV.uniforms.uFocusY.value = focusY;
-        cineDofV.uniforms.uFocusRange.value = focusRange;
-        cineDofV.uniforms.uFalloff.value = falloff;
-        cineDofV.uniforms.uBlur.value = blur;
+      renderCineDepthPass();
+      if (cineDofPass) {
+        const focusDist = useFpv
+          ? 2.8
+          : Math.max(1.0, cineCamera.position.distanceTo(state.pos));
+        cineDofPass.uniforms.uFocusDist.value = focusDist;
+        cineDofPass.uniforms.uFocusRange.value = useFpv ? 3.2 : 2.2;
+        cineDofPass.uniforms.uFarFalloff.value = useFpv ? 11.0 : 8.5;
+        cineDofPass.uniforms.uNearFalloff.value = useFpv ? 0.9 : 1.4;
+        cineDofPass.uniforms.uMaxBlur.value = useFpv ? 4.2 : 5.6;
       }
       composer.render();
     } else {

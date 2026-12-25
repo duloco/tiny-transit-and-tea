@@ -16,7 +16,7 @@
         <div class="hud-left-col">
           <div class="title-row">
             <div class="pill title-pill">
-              <span class="dot"></span>
+              <span class="dot" id="secret-walk-dot" role="button" tabindex="0" aria-label="Segredo"></span>
               <div>
                 <h1>Tiny Transit &amp; Tea</h1>
                 <p class="subtitle">Maquete Ferroviária Cozy</p>
@@ -78,6 +78,10 @@
             <button class="icon-btn" id="help-btn" aria-label="Atalhos e Dicas">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 0 1 5 0c0 1.5-2.5 2-2.5 3.5"/><circle cx="12" cy="16.5" r="0.6" fill="currentColor" stroke="none"/></svg>
               <span class="rail-label">Atalhos</span>
+            </button>
+            <button class="icon-btn" id="dark-mode-btn" aria-label="Tema Escuro (fundo e menus)" title="Tema Escuro (fundo e menus)">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z"/></svg>
+              <span class="rail-label">Escuro</span>
             </button>
             <input type="file" id="import-file" accept=".json" class="hidden" />
           </div>
@@ -413,9 +417,22 @@
         <button class="chip" id="cine-next-car-btn" title="Próximo carro (Tab)" style="display:none">Outro Carro</button>
         <button class="chip" id="cine-side-btn" title="Trocar lado (Q/E ou ←/→)">⇄ Lado</button>
         <button class="chip" id="cine-fpv-btn" title="Alternar 1ª pessoa">1ª Pessoa</button>
+        <button class="chip" id="cine-time-btn" title="Alternar período do dia (Manhã / Outono / Crepúsculo)">Manhã</button>
+        <button class="chip" id="cine-weather-btn" title="Alternar clima (Limpo / Chuva / Neve)">Limpo</button>
         <button class="chip active" id="cine-fx-btn" title="Ativar/desativar Depth of Field, brilho e vinheta">Efeitos</button>
         <button class="chip" id="cine-hide-ui-btn" title="Esconder interface (H)">Ocultar UI</button>
         <button class="chip active" id="exit-cine-btn">Sair (V / Esc)</button>
+      </div>
+    </div>
+
+    <div class="photo-bar hidden" id="walk-bar">
+      <div class="pill">
+        <button class="chip" id="walk-respawn-btn" title="Escolher outro ponto de entrada no mapa">Reposicionar</button>
+        <button class="chip" id="walk-time-btn" title="Alternar período do dia">Manhã</button>
+        <button class="chip" id="walk-weather-btn" title="Alternar clima">Limpo</button>
+        <button class="chip active" id="walk-fx-btn" title="Ativar/desativar Depth of Field">Efeitos</button>
+        <button class="chip" id="walk-hide-ui-btn" title="Esconder interface (H)">Ocultar UI</button>
+        <button class="chip active" id="exit-walk-btn">Sair (Esc)</button>
       </div>
     </div>
 

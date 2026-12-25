@@ -15,6 +15,7 @@ export interface SavePayload {
   audioChannels?: AudioChannelState;
   trainStyle?: TrainStyle;
   carsEnabled?: boolean;
+  darkMode?: boolean;
 }
 
 const STORAGE_KEY = 'tiny-transit-and-tea-save-v1';

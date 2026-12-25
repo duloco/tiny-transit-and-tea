@@ -12,13 +12,86 @@ const PALETTE = {
   glow: 0xffc864,
 };
 
+export interface RotatingAxle {
+  group: THREE.Group;
+  radius: number;
+}
+
+export interface SteamLocomotiveRig {
+  axles: RotatingAxle[];
+  driveRadius: number;
+  crankRadius: number;
+  couplingRods: { mesh: THREE.Object3D; side: -1 | 1 }[];
+  crossheads: { mesh: THREE.Object3D; side: -1 | 1 }[];
+  mainRods: { mesh: THREE.Object3D; side: -1 | 1 }[];
+  pistonRods: { mesh: THREE.Object3D; side: -1 | 1 }[];
+  bellPivot: THREE.Object3D;
+  fireboxMat: THREE.MeshStandardMaterial;
+  cylinderAnchors: THREE.Object3D[];
+}
+
 export interface MariaFumacaResult {
   group: THREE.Group;
   chimneyAnchor: THREE.Object3D;
+  rig: SteamLocomotiveRig;
+}
+
+function createNumberPlateMaterial(text: string): THREE.MeshStandardMaterial {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#2d2522';
+  ctx.fillRect(0, 0, 128, 64);
+  ctx.strokeStyle = '#d4a448';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 120, 56);
+  ctx.fillStyle = '#f5d27a';
+  ctx.font = 'bold 40px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 64, 34);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, metalness: 0.45 });
+}
+
+function addCarBuffersAndCouplers(
+  g: THREE.Group,
+  halfLen: number,
+  y: number,
+  ironMat: THREE.Material,
+  steelMat: THREE.Material,
+  includeFront = true,
+  includeRear = true,
+): void {
+  const ends: number[] = [];
+  if (includeFront) ends.push(1);
+  if (includeRear) ends.push(-1);
+  const stemGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.03, 6);
+  stemGeo.rotateX(Math.PI / 2);
+  const padGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.01, 8);
+  padGeo.rotateX(Math.PI / 2);
+  const linkGeo = new THREE.BoxGeometry(0.036, 0.024, 0.045);
+
+  for (const dir of ends) {
+    const zBase = dir * halfLen;
+    const coupler = new THREE.Mesh(linkGeo, ironMat);
+    coupler.position.set(0, y - 0.008, zBase + dir * 0.02);
+    g.add(coupler);
+    for (const sx of [-0.09, 0.09]) {
+      const stem = new THREE.Mesh(stemGeo, ironMat);
+      stem.position.set(sx, y, zBase + dir * 0.014);
+      const pad = new THREE.Mesh(padGeo, steelMat);
+      pad.position.set(sx, y, zBase + dir * 0.031);
+      g.add(stem, pad);
+    }
+  }
 }
 
 export function createMariaFumacaLocomotive(): MariaFumacaResult {
   const g = new THREE.Group();
+  const axles: RotatingAxle[] = [];
 
   const greenMat = new THREE.MeshStandardMaterial({ color: PALETTE.green, roughness: 0.7 });
   const crimsonMat = new THREE.MeshStandardMaterial({ color: PALETTE.crimson, roughness: 0.72 });
@@ -48,12 +121,31 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   chassis.castShadow = true;
   g.add(chassis);
 
-  // Side running boards (passadiços) with brass edge trim
+  // Side running boards (passadiços) with thin brass outer edge trim & front boarding steps
   for (const side of [-1, 1]) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.016, 0.4), woodMat);
     board.position.set(side * 0.135, 0.115, 0.04);
     board.castShadow = true;
     g.add(board);
+
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.011, 0.404), brassMat);
+    trim.position.set(side * 0.155, 0.115, 0.04);
+    g.add(trim);
+
+    // Front angled step linking the crimson buffer beam up to the running board
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.012, 0.088), ironMat);
+    step.position.set(side * 0.135, 0.098, 0.285);
+    step.rotation.x = 0.34;
+    g.add(step);
+  }
+
+  // Subtle wheel splashers (protective hoods) above the 3 drive wheels
+  for (const wz of [0.08, -0.02, -0.12]) {
+    for (const side of [-1, 1]) {
+      const arch = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.01, 0.072), crimsonMat);
+      arch.position.set(side * 0.145, 0.112, wz);
+      g.add(arch);
+    }
   }
 
   // Front buffer beam + central coupler + grilled cowcatcher (limpa-trilhos)
@@ -64,6 +156,38 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   const coupler = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.042, 0.055), ironMat);
   coupler.position.set(0, 0.072, 0.372);
   g.add(coupler);
+
+  // Classic round front buffers (para-choques) + rear buffers/coupler
+  addCarBuffersAndCouplers(g, 0.36, 0.082, ironMat, steelMat, true, false);
+  addCarBuffersAndCouplers(g, 0.325, 0.072, ironMat, steelMat, false, true);
+
+  // Curved front brake hose hanging cleanly beneath the front coupler
+  const hoseCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.022, 0.072, 0.368),
+    new THREE.Vector3(-0.032, 0.048, 0.376),
+    new THREE.Vector3(-0.018, 0.03, 0.368),
+  ]);
+  const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 6, 0.006, 5, false), ironMat);
+  g.add(hose);
+
+  // Corner front marker lanterns on the buffer beam
+  const markerGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xdfffe2,
+    emissive: 0x62d985,
+    emissiveIntensity: 1.05,
+    roughness: 0.3,
+  });
+  for (const side of [-1, 1]) {
+    const mPost = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.022, 0.014), ironMat);
+    mPost.position.set(side * 0.138, 0.104, 0.346);
+    g.add(mPost);
+    const mBulb = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.022, 7), markerGlowMat);
+    mBulb.position.set(side * 0.138, 0.122, 0.346);
+    g.add(mBulb);
+    const mCap = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.012, 6), brassMat);
+    mCap.position.set(side * 0.138, 0.139, 0.346);
+    g.add(mCap);
+  }
 
   const catcherGroup = new THREE.Group();
   catcherGroup.position.set(0, 0.044, 0.362);
@@ -132,6 +256,28 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   latchBar.rotation.z = 0.35;
   g.add(latchBar);
 
+  // Crisp "01" brass plaque centered neatly on lower smokebox front
+  const plateMat = createNumberPlateMaterial('01');
+  const frontPlaque = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.024, 0.008), plateMat);
+  frontPlaque.position.set(0, 0.142, 0.337);
+  g.add(frontPlaque);
+
+  // Continuous curved brass handrail wrapping around the front face of the smokebox
+  const frontRailCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.118, 0.225, 0.23),
+    new THREE.Vector3(-0.105, 0.228, 0.305),
+    new THREE.Vector3(-0.068, 0.238, 0.338),
+    new THREE.Vector3(0, 0.244, 0.343),
+    new THREE.Vector3(0.068, 0.238, 0.338),
+    new THREE.Vector3(0.105, 0.228, 0.305),
+    new THREE.Vector3(0.118, 0.225, 0.23),
+  ]);
+  const frontRail = new THREE.Mesh(
+    new THREE.TubeGeometry(frontRailCurve, 14, 0.0065, 6, false),
+    brassMat,
+  );
+  g.add(frontRail);
+
   // Main elongated boiler (forest green)
   const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.103, 0.103, 0.305, 14), greenMat);
   boiler.rotation.x = Math.PI / 2;
@@ -160,7 +306,11 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
     }
   }
 
-  // Flared smokestack
+  // Flared smokestack with vintage brass base collar and top rim ring
+  const stackCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.022, 10), brassMat);
+  stackCollar.position.set(0, 0.268, 0.255);
+  g.add(stackCollar);
+
   const stackBase = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.038, 0.115, 10), ironMat);
   stackBase.position.set(0, 0.315, 0.255);
   stackBase.castShadow = true;
@@ -171,14 +321,84 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   stackRim.castShadow = true;
   g.add(stackRim);
 
+  const stackBrassLip = new THREE.Mesh(new THREE.TorusGeometry(0.049, 0.006, 6, 12), brassMat);
+  stackBrassLip.rotation.x = Math.PI / 2;
+  stackBrassLip.position.set(0, 0.399, 0.255);
+  g.add(stackBrassLip);
+
   const chimneyAnchor = new THREE.Object3D();
   chimneyAnchor.position.set(0, 0.405, 0.255);
   g.add(chimneyAnchor);
 
-  // Brass bell on yoke
+  // Subtle side air/steam feed pipe tucked below the running boards
+  for (const side of [-1, 1]) {
+    const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.36, 6), brassMat);
+    pipe.rotation.x = Math.PI / 2;
+    pipe.position.set(side * 0.118, 0.132, 0.04);
+    g.add(pipe);
+    // Tiny mounting brackets along the pipe
+    for (const pz of [-0.09, 0.04, 0.17]) {
+      const clamp = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.014, 0.012), ironMat);
+      clamp.position.set(side * 0.112, 0.132, pz);
+      g.add(clamp);
+    }
+  }
+
+  // Brass bell on yoke (animated pivot swings when pulling the whistle!)
+  const bellYoke = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.012, 0.014), ironMat);
+  bellYoke.position.set(0, 0.332, 0.155);
+  g.add(bellYoke);
+  for (const sx of [-0.032, 0.032]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.042, 0.012), ironMat);
+    post.position.set(sx, 0.312, 0.155);
+    g.add(post);
+  }
+  const bellPivot = new THREE.Group();
+  bellPivot.position.set(0, 0.326, 0.155);
   const bell = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.044, 8), brassMat);
-  bell.position.set(0, 0.31, 0.155);
-  g.add(bell);
+  bell.position.set(0, -0.022, 0);
+  bellPivot.add(bell);
+  g.add(bellPivot);
+
+  // Small brass steam whistle pipe & double safety valves perched behind the brass dome
+  const whistlePipe = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.056, 7), brassMat);
+  whistlePipe.position.set(0.048, 0.32, -0.072);
+  g.add(whistlePipe);
+  const whistleCap = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.008, 7), brassMat);
+  whistleCap.position.set(0.048, 0.35, -0.072);
+  g.add(whistleCap);
+
+  for (const vx of [-0.02, 0.02]) {
+    const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.011, 0.044, 6), brassMat);
+    valve.position.set(vx, 0.304, -0.095);
+    g.add(valve);
+  }
+
+  // Fine brass pull-rods connecting the bell yoke & whistle straight back into the cab
+  const bellCord = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.275, 4), brassMat);
+  bellCord.rotation.x = Math.PI / 2;
+  bellCord.position.set(-0.028, 0.318, 0.018);
+  g.add(bellCord);
+  const whistleCord = new THREE.Mesh(new THREE.CylinderGeometry(0.003, 0.003, 0.06, 4), brassMat);
+  whistleCord.rotation.x = Math.PI / 2;
+  whistleCord.position.set(0.048, 0.318, -0.096);
+  g.add(whistleCord);
+
+  // Thin sand feed pipes curving cleanly OUTSIDE the boiler (radius >= 0.115 from y=0.19) down to the running board
+  for (const side of [-1, 1]) {
+    const sCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.042, 0.295, -0.04),
+      new THREE.Vector3(side * 0.074, 0.278, -0.04),
+      new THREE.Vector3(side * 0.108, 0.232, -0.04),
+      new THREE.Vector3(side * 0.116, 0.175, -0.04),
+      new THREE.Vector3(side * 0.12, 0.123, -0.04),
+    ]);
+    const sandPipe = new THREE.Mesh(
+      new THREE.TubeGeometry(sCurve, 10, 0.005, 5, false),
+      brassMat,
+    );
+    g.add(sandPipe);
+  }
 
   // Green & brass steam dome + tall brass dome
   const steamDome = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.065, 10), greenMat);
@@ -215,7 +435,11 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   lampLens.position.set(0, 0.31, 0.358);
   g.add(lampLens);
 
-  // Driver's Cab (crimson with cream trim, arched windows, flower boxes & overhanging roof)
+  const lampBezel = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0045, 6, 12), brassMat);
+  lampBezel.position.set(0, 0.31, 0.362);
+  g.add(lampBezel);
+
+  // Driver's Cab (crimson with cream trim, arched barrel roof, flower boxes & glowing firebox)
   const cab = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.215, 0.21), crimsonMat);
   cab.position.set(0, 0.2, -0.22);
   cab.castShadow = true;
@@ -225,14 +449,68 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
   cabLowerTrim.position.set(0, 0.1, -0.22);
   g.add(cabLowerTrim);
 
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(0.325, 0.032, 0.255), ironMat);
-  roof.position.set(0, 0.322, -0.225);
+  // Warm pulsing firebox door recessed slightly at the rear cab floor (visible when orbiting behind!)
+  const fireboxFrame = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.072, 0.016), ironMat);
+  fireboxFrame.position.set(0, 0.145, -0.324);
+  g.add(fireboxFrame);
+  const fireboxMat = new THREE.MeshStandardMaterial({
+    color: 0xffaa44,
+    emissive: 0xff621a,
+    emissiveIntensity: 1.25,
+    roughness: 0.4,
+  });
+  const fireboxGlow = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.044, 0.012), fireboxMat);
+  fireboxGlow.position.set(0, 0.145, -0.329);
+  g.add(fireboxGlow);
+
+  // Twin brass-framed front lookout windows facing forward above the boiler flanks
+  for (const side of [-1, 1]) {
+    const fFrame = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.056, 0.012), brassMat);
+    fFrame.position.set(side * 0.095, 0.258, -0.115);
+    g.add(fFrame);
+    const fGlass = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.014), glowMat);
+    fGlass.position.set(side * 0.095, 0.258, -0.114);
+    g.add(fGlass);
+  }
+
+  // Properly oriented barrel cab roof extruded straight along Z (zero rotation ambiguity!)
+  const archW = 0.168;
+  const archH = 0.042;
+  const roofShape = new THREE.Shape();
+  roofShape.moveTo(-archW, 0);
+  roofShape.quadraticCurveTo(0, archH * 2.0, archW, 0);
+  roofShape.lineTo(archW, -0.012);
+  roofShape.lineTo(-archW, -0.012);
+  roofShape.closePath();
+  const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
+    depth: 0.262,
+    bevelEnabled: true,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 1,
+    curveSegments: 8,
+  });
+  roofGeo.translate(0, 0, -0.131);
+  const roof = new THREE.Mesh(roofGeo, ironMat);
+  roof.position.set(0, 0.312, -0.225);
   roof.castShadow = true;
   g.add(roof);
 
-  const roofVent = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.12), ironMat);
-  roofVent.position.set(0, 0.344, -0.22);
+  // Clerestory roof vent seated squarely on the barrel crown
+  const roofVentBase = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.018, 0.11), ironMat);
+  roofVentBase.position.set(0, 0.354, -0.22);
+  g.add(roofVentBase);
+  const roofVent = new THREE.Mesh(new THREE.BoxGeometry(0.146, 0.012, 0.124), brassMat);
+  roofVent.position.set(0, 0.366, -0.22);
   g.add(roofVent);
+
+  const leafMat = new THREE.MeshStandardMaterial({ color: 0x5c8549, roughness: 0.85, flatShading: true });
+  const flowerColors = [0xe86b5e, 0xf2c14e, 0xf7efe1];
+  const flowerMats = flowerColors.map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8, flatShading: true }),
+  );
+  const leafGeo = new THREE.DodecahedronGeometry(0.014, 0);
+  const bloomGeo = new THREE.IcosahedronGeometry(0.009, 0);
 
   for (const side of [-1, 1]) {
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.105, 0.115), creamMat);
@@ -243,37 +521,132 @@ export function createMariaFumacaLocomotive(): MariaFumacaResult {
     glass.position.set(side * 0.144, 0.222, -0.22);
     g.add(glass);
 
+    // Cute angled rain awning above each side cab window
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.009, 0.128), ironMat);
+    awning.position.set(side * 0.154, 0.28, -0.22);
+    awning.rotation.z = side * -0.28;
+    g.add(awning);
+
     const flowerBox = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.032, 0.095), woodMat);
     flowerBox.position.set(side * 0.152, 0.155, -0.22);
     g.add(flowerBox);
+
+    // Tiny cozy greenery + blossoms tucked inside each cab window box
+    for (let f = 0; f < 3; f++) {
+      const fz = -0.248 + f * 0.028;
+      const leaf = new THREE.Mesh(leafGeo, leafMat);
+      leaf.position.set(side * 0.158, 0.175, fz);
+      g.add(leaf);
+      const bloom = new THREE.Mesh(bloomGeo, flowerMats[f % flowerMats.length]);
+      bloom.position.set(side * 0.163, 0.184 + (f === 1 ? 0.005 : 0), fz);
+      g.add(bloom);
+    }
+
+    // Side "01" number plate right under the cab flower box
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.032, 0.064), plateMat);
+    plate.position.set(side * 0.143, 0.122, -0.22);
+    g.add(plate);
+
+    // Rear cab grab handrail & boarding step
+    const grab = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.13, 6), brassMat);
+    grab.position.set(side * 0.138, 0.16, -0.326);
+    g.add(grab);
+    const step = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.01, 0.05), ironMat);
+    step.position.set(side * 0.142, 0.044, -0.305);
+    g.add(step);
   }
 
-  // Side steam cylinders & piston/connecting rods
-  for (const side of [-1, 1]) {
+  // Animated side steam cylinders, slidebars, crosshead, piston & coupling/main rods
+  const driveR = 0.052;
+  const crankR = 0.026;
+  const couplingRods: { mesh: THREE.Object3D; side: -1 | 1 }[] = [];
+  const crossheads: { mesh: THREE.Object3D; side: -1 | 1 }[] = [];
+  const mainRods: { mesh: THREE.Object3D; side: -1 | 1 }[] = [];
+  const pistonRods: { mesh: THREE.Object3D; side: -1 | 1 }[] = [];
+  const cylinderAnchors: THREE.Object3D[] = [];
+
+  for (const side of [-1, 1] as const) {
     const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.11, 10), greenMat);
     cyl.rotation.x = Math.PI / 2;
     cyl.position.set(side * 0.148, 0.085, 0.235);
     g.add(cyl);
+
+    const cylAnchor = new THREE.Object3D();
+    cylAnchor.position.set(side * 0.165, 0.055, 0.23);
+    g.add(cylAnchor);
+    cylinderAnchors.push(cylAnchor);
 
     const cylCap = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.014, 10), brassMat);
     cylCap.rotation.x = Math.PI / 2;
     cylCap.position.set(side * 0.148, 0.085, 0.292);
     g.add(cylCap);
 
-    const rod = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.02, 0.33), steelMat);
-    rod.position.set(side * 0.166, 0.054, 0.025);
-    g.add(rod);
+    // Twin horizontal steel slidebars behind the cylinder
+    for (const sy of [0.101, 0.069]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.008, 0.12), ironMat);
+      bar.position.set(side * 0.156, sy, 0.142);
+      g.add(bar);
+    }
+
+    // Sliding piston rod emerging from the cylinder rear
+    const pistonRod = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.11, 6), steelMat);
+    pistonRod.rotation.x = Math.PI / 2;
+    pistonRod.position.set(side * 0.16, 0.085, 0.185);
+    g.add(pistonRod);
+    pistonRods.push({ mesh: pistonRod, side });
+
+    // Crosshead guide block
+    const crosshead = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.028, 0.028), brassMat);
+    crosshead.position.set(side * 0.162, 0.085, 0.155);
+    g.add(crosshead);
+    crossheads.push({ mesh: crosshead, side });
+
+    // Orbital horizontal coupling rod linking all 3 drive wheel crankpins (z = 0.08, -0.02, -0.12)
+    const coupling = new THREE.Group();
+    const cBar = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.018, 0.236), steelMat);
+    coupling.add(cBar);
+    for (const pz of [-0.10, 0, 0.10]) {
+      const boss = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.018, 8), brassMat);
+      boss.rotation.z = Math.PI / 2;
+      boss.position.set(0, 0, pz);
+      coupling.add(boss);
+    }
+    coupling.position.set(side * 0.174, driveR - crankR, -0.02);
+    g.add(coupling);
+    couplingRods.push({ mesh: coupling, side });
+
+    // Main connecting rod linking the sliding crosshead to the middle drive wheel crankpin
+    const mainRod = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.015, 1.0), steelMat);
+    mainRod.position.set(side * 0.178, 0.068, 0.06);
+    mainRod.scale.z = 0.19;
+    g.add(mainRod);
+    mainRods.push({ mesh: mainRod, side });
   }
 
-  // 2 small front pilot wheel pairs + 3 crimson drive wheel pairs
+  // 2 small front pilot wheel pairs + 3 spoked crimson drive wheel pairs with crankpins & counterweights
   for (const wz of [0.275, 0.195]) {
-    addWheelPair(g, wz, 0.032, crimsonMat, steelMat);
+    axles.push(addWheelPair(g, wz, 0.032, crimsonMat, steelMat, steelMat, false));
   }
   for (const wz of [0.08, -0.02, -0.12]) {
-    addWheelPair(g, wz, 0.052, crimsonMat, brassMat);
+    axles.push(addWheelPair(g, wz, driveR, crimsonMat, brassMat, steelMat, true, crankR));
   }
 
-  return { group: g, chimneyAnchor };
+  return {
+    group: g,
+    chimneyAnchor,
+    rig: {
+      axles,
+      driveRadius: driveR,
+      crankRadius: crankR,
+      couplingRods,
+      crossheads,
+      mainRods,
+      pistonRods,
+      bellPivot,
+      fireboxMat,
+      cylinderAnchors,
+    },
+  };
 }
 
 export function createCoalTender(): THREE.Group {
@@ -367,8 +740,17 @@ export function createCoalTender(): THREE.Group {
     }
   }
 
-  addWheelPair(g, 0.125, 0.045, ironMat, brassMat);
-  addWheelPair(g, -0.125, 0.045, ironMat, brassMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.steel,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+  addCarBuffersAndCouplers(g, 0.21, 0.065, ironMat, steelMat);
+  const axles: RotatingAxle[] = [
+    addWheelPair(g, 0.125, 0.045, ironMat, brassMat, steelMat, false),
+    addWheelPair(g, -0.125, 0.045, ironMat, brassMat, steelMat, false),
+  ];
+  g.userData.wheelAxles = axles;
 
   return g;
 }
@@ -429,8 +811,16 @@ export function createTeaCarriage(bodyColor: number, trimColor: number): THREE.G
     g.add(win);
   }
 
-  addWheelPair(g, 0.135, 0.045, ironMat, brassMat);
-  addWheelPair(g, -0.135, 0.045, ironMat, brassMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.steel,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+  addCarBuffersAndCouplers(g, 0.23, 0.065, ironMat, steelMat);
+  g.userData.wheelAxles = [
+    addWheelPair(g, 0.135, 0.045, ironMat, brassMat, steelMat, false),
+    addWheelPair(g, -0.135, 0.045, ironMat, brassMat, steelMat, false),
+  ];
 
   return g;
 }
@@ -507,8 +897,16 @@ export function createDiningCarriage(): THREE.Group {
     g.add(vent);
   }
 
-  addWheelPair(g, 0.14, 0.045, ironMat, brassMat);
-  addWheelPair(g, -0.14, 0.045, ironMat, brassMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.steel,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+  addCarBuffersAndCouplers(g, 0.24, 0.065, ironMat, steelMat);
+  g.userData.wheelAxles = [
+    addWheelPair(g, 0.14, 0.045, ironMat, brassMat, steelMat, false),
+    addWheelPair(g, -0.14, 0.045, ironMat, brassMat, steelMat, false),
+  ];
 
   return g;
 }
@@ -608,8 +1006,16 @@ export function createFlowerCarriage(): THREE.Group {
     g.add(bulb);
   }
 
-  addWheelPair(g, 0.14, 0.045, ironMat, brassMat);
-  addWheelPair(g, -0.14, 0.045, ironMat, brassMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.steel,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+  addCarBuffersAndCouplers(g, 0.24, 0.064, ironMat, steelMat);
+  g.userData.wheelAxles = [
+    addWheelPair(g, 0.14, 0.045, ironMat, brassMat, steelMat, false),
+    addWheelPair(g, -0.14, 0.045, ironMat, brassMat, steelMat, false),
+  ];
 
   return g;
 }
@@ -717,8 +1123,16 @@ export function createMailCarriage(): THREE.Group {
   tailBulb.position.set(0, 0.17, -0.232);
   g.add(tailBulb);
 
-  addWheelPair(g, 0.14, 0.045, ironMat, brassMat);
-  addWheelPair(g, -0.14, 0.045, ironMat, brassMat);
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: PALETTE.steel,
+    roughness: 0.32,
+    metalness: 0.65,
+  });
+  addCarBuffersAndCouplers(g, 0.24, 0.065, ironMat, steelMat);
+  g.userData.wheelAxles = [
+    addWheelPair(g, 0.14, 0.045, ironMat, brassMat, steelMat, false),
+    addWheelPair(g, -0.14, 0.045, ironMat, brassMat, steelMat, false),
+  ];
 
   return g;
 }
@@ -729,19 +1143,70 @@ function addWheelPair(
   radius: number,
   rimMat: THREE.Material,
   hubMat: THREE.Material,
-): void {
-  const wheelGeo = new THREE.CylinderGeometry(radius, radius, 0.032, 10);
-  wheelGeo.rotateZ(Math.PI / 2);
+  tireMat: THREE.Material = rimMat,
+  isDriver = false,
+  crankRadius = 0.026,
+): RotatingAxle {
+  const axleGroup = new THREE.Group();
+  axleGroup.position.set(0, radius, z);
 
-  const hubGeo = new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, 0.038, 8);
+  // Connecting steel axle bar between left & right wheels
+  const axleGeo = new THREE.CylinderGeometry(radius * 0.22, radius * 0.22, 0.28, 6);
+  axleGeo.rotateZ(Math.PI / 2);
+  axleGroup.add(new THREE.Mesh(axleGeo, tireMat));
+
+  // Flanged steel outer tire ring
+  const tireGeo = new THREE.CylinderGeometry(radius, radius, 0.026, 12);
+  tireGeo.rotateZ(Math.PI / 2);
+  const flangeGeo = new THREE.CylinderGeometry(radius * 1.1, radius * 1.1, 0.008, 12);
+  flangeGeo.rotateZ(Math.PI / 2);
+  // Inner painted rim disc + contrasting spoke bars so rotation reads immediately
+  const innerGeo = new THREE.CylinderGeometry(radius * 0.84, radius * 0.84, 0.029, 10);
+  innerGeo.rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(radius * 0.36, radius * 0.36, 0.036, 8);
   hubGeo.rotateZ(Math.PI / 2);
+  const spokeGeo = new THREE.BoxGeometry(0.033, radius * 1.62, radius * 0.16);
+  const cwGeo = new THREE.BoxGeometry(0.034, radius * 0.34, radius * 0.56);
+  const pinGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 0.028, 7);
+  pinGeo.rotateZ(Math.PI / 2);
 
-  for (const sx of [-0.145, 0.145]) {
-    const w = new THREE.Mesh(wheelGeo, rimMat);
-    w.position.set(sx, radius, z);
-    w.castShadow = true;
-    const h = new THREE.Mesh(hubGeo, hubMat);
-    h.position.set(sx, radius, z);
-    group.add(w, h);
+  for (const side of [-1, 1] as const) {
+    const sx = side * 0.145;
+    const tire = new THREE.Mesh(tireGeo, tireMat);
+    tire.position.set(sx, 0, 0);
+    tire.castShadow = true;
+
+    const flange = new THREE.Mesh(flangeGeo, tireMat);
+    flange.position.set(sx - side * 0.011, 0, 0);
+
+    const inner = new THREE.Mesh(innerGeo, rimMat);
+    inner.position.set(sx, 0, 0);
+
+    const hub = new THREE.Mesh(hubGeo, hubMat);
+    hub.position.set(sx, 0, 0);
+
+    // 2 crossed contrasting spokes make the roll instantly readable even from afar
+    const sp1 = new THREE.Mesh(spokeGeo, hubMat);
+    sp1.position.set(sx, 0, 0);
+    const sp2 = new THREE.Mesh(spokeGeo, hubMat);
+    sp2.position.set(sx, 0, 0);
+    sp2.rotation.x = Math.PI / 2;
+
+    axleGroup.add(tire, flange, inner, hub, sp1, sp2);
+
+    if (isDriver) {
+      // Half-moon counterweight opposite the crankpin (classic steam wheel silhouette!)
+      const cw = new THREE.Mesh(cwGeo, rimMat);
+      cw.position.set(sx, radius * 0.56, 0);
+      axleGroup.add(cw);
+
+      // Eccentric brass crankpin at bottom (theta = 0 -> (0, -crankR, 0))
+      const pin = new THREE.Mesh(pinGeo, hubMat);
+      pin.position.set(sx + side * 0.022, -crankRadius, 0);
+      axleGroup.add(pin);
+    }
   }
+
+  group.add(axleGroup);
+  return { group: axleGroup, radius };
 }
